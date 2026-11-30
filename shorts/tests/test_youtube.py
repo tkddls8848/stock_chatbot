@@ -287,12 +287,12 @@ def test_new_production_queues_review_without_uploading(prepared):
     record = json.loads((root / "review.json").read_text(encoding="utf-8"))
     write_json(root / "review.json", {**record, "status": "pending"})
     produced = {"status": "pending_review", "date": root.name}
-    gate = cli._queue_review(produced, settings)
+    gate = cli._queue_review(produced, root, settings)
     assert gate["state"] == "pending" and gate["deadline"] is None
     assert json.loads((root / "review.json").read_text())["status"] == "pending"
-    assert cli._queue_review(produced, settings)["token"] == gate["token"]
-    assert cli._queue_review({**produced, "status": "already_produced"}, settings) is None
-    assert cli._queue_review({**produced, "status": "no_suitable_issues"}, settings) is None
+    assert cli._queue_review(produced, root, settings)["token"] == gate["token"]
+    assert cli._queue_review({**produced, "status": "already_produced"}, root, settings) is None
+    assert cli._queue_review({**produced, "status": "no_suitable_issues"}, root, settings) is None
 
 
 def test_direct_upload_cannot_bypass_scenario_gate(prepared):
@@ -318,10 +318,10 @@ def test_retry_after_new_production_registers_missing_gate_without_enrolling_leg
     from polymarket_shorts import cli
     root, settings = prepared
     result = {"status": "already_produced", "date": root.name}
-    assert cli._queue_review(result, settings) is None
+    assert cli._queue_review(result, root, settings) is None
     record = json.loads((root / "review.json").read_text())
     write_json(root / "review.json", {**record, "status": "pending", "scenario_review_required": True})
-    gate = cli._queue_review(result, settings)
+    gate = cli._queue_review(result, root, settings)
     assert gate["state"] == "pending" and gate["deadline"] is None
 
 

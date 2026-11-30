@@ -703,10 +703,11 @@ def render_list_frame(
     progress: float,
     shown: int | None,
     leading: int = 1,
+    trailing: int = 1,
 ) -> None:
     """본론 목록 한 장. `active` 줄이 `progress`(0~1)만큼 펼쳐지고 `previous` 줄은 그만큼 접힌다.
 
-    `leading`은 목록 앞에 선 장면 수(도입과 추적 코너)다. 머리의 진행 점이 영상 전체에서의 자리를 가리키게 한다.
+    `leading`은 목록 앞에 선 장면 수(도입), `trailing`은 뒤에 선 장면 수(추적 예고와 마무리)다. 머리의 진행 점이 영상 전체에서의 자리를 가리키게 한다.
     질문마다 그림이 있으면 목록 위에 지금 질문의 그림 창을 두고, 질문이 바뀌는 동안 앞 그림에서 새 그림으로 녹인다.
     """
     chrome = _CHROME
@@ -714,7 +715,7 @@ def render_list_frame(
     accent = _accent(scene)
     image = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    _header(draw, font_path, active + leading + 1, len(scenes) + leading + 1)
+    _header(draw, font_path, active + leading + 1, len(scenes) + leading + trailing)
     eased = _ease(progress)
     y, bands = _list_window(scenes, font_path)
     option_row, chips = _list_layout(scenes, y)
@@ -1031,14 +1032,14 @@ def _scene_durations(scenes: Sequence[Sequence[Phrase]], duration: float) -> lis
     return [stop - start for start, stop in zip(starts, starts[1:] + [duration])]
 
 
-def _caption_lines(draw, text: str, font: ImageFont.FreeTypeFont) -> list[str]:
+def _caption_lines(draw, text: str, font: ImageFont.FreeTypeFont, width: int = CAPTION_WIDTH) -> list[str]:
     """자막 한 덩어리를 폭에 맞추되 줄 길이를 고르게 나눈다.
 
     앞줄을 끝까지 채우면 "…전망일" / "뿐," 처럼 뒷줄에 한 어절만 남는다. 줄 수가
     늘지 않는 선까지 폭을 좁혀 보면 같은 줄 수로 가장 고르게 나뉜 자리가 나온다.
     """
-    lines = _wrap(draw, text, font, CAPTION_WIDTH)
-    narrow = CAPTION_WIDTH
+    lines = _wrap(draw, text, font, width)
+    narrow = width
     while len(lines) > 1 and narrow > 160:
         candidate = _wrap(draw, text, font, narrow - 20)
         if len(candidate) != len(lines):
@@ -1052,19 +1053,20 @@ def _caption_lines(draw, text: str, font: ImageFont.FreeTypeFont) -> list[str]:
 _HIGHLIGHT = re.compile(r"[0-9][0-9,.]*\s?(?:%(?:포인트)?|포인트|달러|원|엔|위안|유로|bp|bps|배|회)")
 
 
-def _caption_frame(lines: Sequence[str], path: Path, *, font_path: Path) -> None:
+def _caption_frame(lines: Sequence[str], path: Path, *, font_path: Path, size: tuple[int, int] = (WIDTH, HEIGHT),
+                   center: float = CAPTION_MARGIN_L + (WIDTH - CAPTION_MARGIN_L - CAPTION_MARGIN_R) / 2,
+                   floor: int = SAFE_BOTTOM) -> None:
     """자막 한 덩어리를 화면 크기 투명 PNG로 그린다. 아래 끝은 안전 영역 바닥이다.
 
     상자 없이 굵은 흰 글씨에 숫자만 강조색(초록)으로 짚는다(참고: 조코딩 쇼츠, 2026-10-08). 바탕이 짙은 남색 한 장이라
     상자가 없어도 읽히고, 옅은 그림자로 가장자리만 세운다.
     """
-    image = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    image = Image.new("RGBA", size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     font = _font(_bold(font_path), CAPTION_RENDER_SIZE)
     pitch = round(CAPTION_RENDER_SIZE * 1.42)
     bottom = (len(lines) - 1) * pitch + draw.textbbox((0, 0), lines[-1], font=font)[3]
-    y = SAFE_BOTTOM - bottom
-    center = CAPTION_MARGIN_L + (WIDTH - CAPTION_MARGIN_L - CAPTION_MARGIN_R) / 2
+    y = floor - bottom
     shadow = Image.new("RGBA", image.size, (0, 0, 0, 0))
     shadow_draw = ImageDraw.Draw(shadow)
     for line in lines:
@@ -1222,7 +1224,7 @@ def render_video(
                 rows[active] = display_scene
                 render_list_frame(rows, frame, font_path=font_path, active=active,
                                   previous=active - 1 if active > 0 else None, progress=progress, shown=shown,
-                                  leading=body_start)
+                                  leading=body_start, trailing=len(scenario.scenes) - body_start - len(body))
             else:
                 render_frame(display_scene, frame, font_path=font_path, index=index, total=len(scenario.scenes),
                              shown=shown, reveal=progress)

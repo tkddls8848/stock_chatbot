@@ -196,39 +196,34 @@ def to_spoken_question(question: str) -> str:
     return end_sentence(question)
 
 
-def opening_line(count: int, as_of=None, *, tracked: int = 0) -> str:
+def opening_line(count: int, as_of=None) -> str:
     """도입. 고정 시작 화면("오늘의 집단 예측 컨센서스 요약")과 같은 말로 열고, 볼 분량을 알린다.
 
     날짜를 말해야 며칠 뒤 본 사람도 숫자가 언제 것인지 안다(운영자 결정 2026-09-27).
     예전 "…이슈를 선정하였습니다"는 만드는 과정을 말해 첫마디부터 딱딱했다(2026-10-07).
-    `tracked`는 앞에 서는 추적 코너의 질문 수다 — 이어 보는 질문과 새 질문을 나눠 알린다.
     """
     day = f"{as_of.month}월 {as_of.day}일" if as_of else "오늘의"
-    if tracked:
-        watched = "질문 하나의" if tracked == 1 else f"질문 {tracked}개의"
-        fresh = "새 질문 하나를" if count == 1 else f"새 질문 {count}개를"
-        return (f"{day} 집단 예측 컨센서스 요약입니다. "
-                f"오늘은 계속 지켜보는 {watched} 흐름을 먼저 보고, 금융시장과 관련된 {fresh} 짚어 보겠습니다.")
     # 하나뿐이면 "차례로"가 틀린 말이다(2026-10-08 시험: "질문 하나를 차례로 짚어 보겠습니다").
     subject = "질문 하나를" if count == 1 else f"질문 {count}개를 차례로"
     return (f"{day} 집단 예측 컨센서스 요약입니다. "
             f"오늘은 금융시장과 관련된 {subject} 짚어 보겠습니다.")
 
 
-# ── 추적 코너 ───────────────────────────────────────────
-# 장면은 여는 말과 오늘 확률, 그리고 그 확률이 금융시장에 무슨 뜻인지 모델이 쓴 한 문장을 말한다(운영자 지시
-# 2026-11-14, `corner._attach_meanings`). 30일 전·어제·일주일 전 대비 등락은 읽지 않는다 — 추이선이 화면에 그려져 있어
-# 한눈에 보이는 것을 말로 되풀이할 이유가 없다(운영자 지시 2026-11-13. 그 전에는 `speak_trend`가 "30일 전 65.5%에서
-# 6%포인트 상승했지만, 어제보다는…"을 장면마다 읽었다). 대비 수치는 화면 글과 검수 기록에만 남는다.
-NEW_ISSUES_LINE = "이제 오늘의 새 질문으로 넘어가겠습니다."
+def week_of_month(day) -> str:
+    """"11월 5주". 그 달의 몇 번째 이레인지다."""
+    return f"{day.month}월 {(day.day - 1) // 7 + 1}주"
 
 
-def watch_opener(headline: str, position: int, *, first_time: bool) -> str:
-    """추적 장면을 여는 말. 처음 다루는 날은 앞으로 이어 볼 질문임을 알린다."""
-    watched = "계속 지켜볼" if first_time else "계속 지켜보는"
-    if position == 0:
-        return f"먼저 {'앞으로 ' if first_time else ''}{watched} 질문, {headline}부터 보겠습니다."
-    return f"{watched} 또 다른 질문은 {headline}입니다."
+def long_opening_line(tracked: int, as_of) -> str:
+    """롱폼 도입."""
+    watched = "계속 지켜보는 질문의 일주일, " if tracked else ""
+    return (f"{week_of_month(as_of)} 집단 예측 컨센서스, 한 주 흐름입니다. "
+            f"{watched}사람들의 관심 추이, 다음 주 주요 일정을 차례로 정리하겠습니다.")
+
+
+def spoken_day(text: str) -> str:
+    """ISO 날짜를 "11월 24일"로."""
+    return f"{int(text[5:7])}월 {int(text[8:10])}일"
 
 
 def plain_number(value: float) -> str:

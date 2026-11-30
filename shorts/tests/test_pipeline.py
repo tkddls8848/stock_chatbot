@@ -86,7 +86,8 @@ def test_daily_selection_audits_sources_and_bounds_model_calls(tmp_path, monkeyp
     assert [row["title"] for row in sent] == ["연준 위원, 10월 금리 동결 지지 발언"] and sent[0]["when"] == "어제"
     assert audit["market_news"] == {"pool": 2, "matched": {"e1": 1}}
     narration = scenario.scenes[1].narration
-    assert narration.index(hook) < narration.index(script["context"]) < narration.index("참여자의")
+    # 숏폼은 설명 한 문장만 읽는다 — 보도가 있으면 해설 대신 보도다.
+    assert narration.index(hook) < narration.index("참여자의") and script["context"] not in narration
     assert any(line.startswith("시의 뉴스(어제") for line in scenario.scenes[1].evidence)
     # 화면 칩 셋째 칸은 주제어다(일반어 "금리"는 선정 때 빠졌다).
     assert scenario.scenes[1].bullets[2] == "주제어 · 연준"
@@ -297,7 +298,7 @@ def _recovery_case(tmp_path, monkeypatch, issue_source, *, empty_twice=False, fa
         return highlights.validate_selection({"selected": [{
             "id": identity, "source_title": candidate["title"], "topic": "unrelated oil" if bad else "Fed Decision",
             "relevance": 3, "timeliness": 2, "keywords": ["연준"], "reason": candidate["selection"]["reason"],
-        }]}, rows, maximum or settings.max_groups, rejected=rejected)
+        }]}, rows, maximum or settings.new_issues, rejected=rejected)
 
     def write(issues, *args, **kwargs):
         assert all(issue["market_news"] for issue in issues)
@@ -324,7 +325,7 @@ def test_all_rejected_selection_reselects_and_loads_market_news(tmp_path, monkey
     scenario = run()
     assert scenario.scenes[1].event_id == "e2"
     assert state["selected"] == [["e1", "e2", "e3"], ["e2", "e3"]]
-    assert state["maximum"] == [None, None] and state["pool"] == 1
+    assert state["maximum"] == [3, 3] and state["pool"] == 1
     assert audit()["llm_calls"] == 3
     assert audit()["reselect"] == {"reserve": 2, "selected": ["e2"], "produced": 1}
     assert audit()["rejected"][0]["id"] == "e1"

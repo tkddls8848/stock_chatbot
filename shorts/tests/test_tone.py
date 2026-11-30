@@ -96,6 +96,10 @@ def test_every_narration_prompt_splits_the_screen_from_the_voice():
 
 
 def test_every_narration_prompt_lists_the_same_cliches():
+    from datetime import date
+
+    from polymarket_shorts import scenario
+
     """멘트를 쓰는 곳이 둘이라 한 곳만 고치면 나머지로 다시 새어 들어온다.
 
     "맞닿은"·"관통하는"·"가늠하는 잣대" 같은 글말 비유가 대사를 기계가 쓴 글처럼 들리게 했다(운영자 지시 2026-10-28).
@@ -113,7 +117,5 @@ def test_every_narration_prompt_lists_the_same_cliches():
     # 프로그램이 직접 읽는 고정 문장에도 없어야 한다 — 도입문의 "맞닿은"이 매일 나갔다.
     fixed = [speech.opening_line(3), speech.opening_line(1), *(speech.transition(i, "거시·통화") for i in range(4)),
              # 추적 코너의 문장들. "일주일 전과 견주면"이 매일 나갔다(운영자 지적 2026-11-11).
-             speech.opening_line(2, tracked=2), speech.NEW_ISSUES_LINE, speech.speak_leader_change("동결", "25bp 인상"),
-             speech.watch_opener("연준 1월 금리 결정", 0, first_time=True),
-             speech.watch_opener("연준 1월 금리 결정", 1, first_time=False)]
+             speech.long_opening_line(2, date(2026, 11, 29)), scenario.TEASER_END, speech.speak_leader_change("동결", "25bp 인상")]
     assert not [line for line in fixed if highlights._CLICHE.search(line)]

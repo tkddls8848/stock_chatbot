@@ -1,33 +1,33 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from typing import Any, Sequence
 
 from .client import Snapshot
 from .speech import (
-    CLOSING_LINE, CLOSING_SCREEN, NEW_ISSUES_LINE, end_sentence, opening_line, plain_number,
-    speak_leader_change, speak_markets, to_polite_text, to_spoken_question, transition, watch_opener,
+    CLOSING_LINE, CLOSING_SCREEN, end_sentence, long_opening_line, opening_line, plain_number,
+    speak_leader_change, speak_markets, spoken_day, to_polite_text, to_spoken_question, transition, week_of_month,
 )
 
 _FOLLOWING = ("이번에는", "다음으로", "다음은", "이어서", "마지막으로")
+TEASER_END = "자세한 흐름은 일요일 전체판에서 다룹니다."
 
 
-def _placed(opener: str | None, index: int, count: int, *, after_corner: bool = False) -> str | None:
+def _placed(opener: str | None, index: int, count: int) -> str | None:
     """원고를 쓴 뒤 이슈가 빠지면 여는 말의 자리가 바뀐다. 자리와 어긋난 여는 말을 고친다.
 
     첫 장면이 "이번에는 …로 넘어가 보겠습니다"로 열리거나(2026-10-08 시험: 둘 중 하나가 검증에서 빠졌다), 마지막이
     아닌 장면이 "마지막으로"로 열리면 틀린 말이다. 첫 장면의 이음말은 여는 말째 버리고(대체 문장이 없는 자리라 해설로
     바로 간다), 중간 장면의 "마지막으로"는 그 말만 뗀다. 첫 질문이 아닌 장면의 "먼저"도 그 말만 뗀다 — 빈자리를 채운
-    이슈는 혼자 원고를 받아 "먼저 …부터 보겠습니다"로 열리고(2026-11-10 시험: 셋째 장면이 그랬다), 추적 코너
-    (`after_corner`) 뒤의 첫 새 이슈도 영상의 첫 질문이 아니다.
+    이슈는 혼자 원고를 받아 "먼저 …부터 보겠습니다"로 열린다(2026-11-10 시험: 셋째 장면이 그랬다).
     """
     if not opener:
         return opener
     first = opener.split()[0].rstrip(",")
     if index == 0 and first in _FOLLOWING:
         return None
-    if first == "마지막으로" and index < count - 1 or first == "먼저" and (index > 0 or after_corner):
+    if first == "마지막으로" and index < count - 1 or first == "먼저" and index > 0:
         return opener.split(maxsplit=1)[1] if len(opener.split()) > 1 else None
     return opener
 
@@ -94,6 +94,8 @@ class Scenario:
     # metadata_for가 데이터를 다시 해석하지 않는다.
     lead_label: str = ""
     lead_volume: str = ""
+    # "short"(세로, 매일) 또는 "long"(가로, 주 1회). 렌더러와 업로드 조건이 갈린다.
+    layout: str = "short"
 
     @property
     def narration(self) -> str:
@@ -109,6 +111,7 @@ class Scenario:
             "narration": self.narration,
             "lead_label": self.lead_label,
             "lead_volume": self.lead_volume,
+            "layout": self.layout,
         }
 
 
@@ -153,41 +156,27 @@ def _signed(delta: float) -> str:
     return f"{'+' if delta > 0 else '−' if delta < 0 else '±'}{plain_number(abs(delta))}%p"
 
 
-def _watch_scene(view: dict, position: int, shown_stamp: str) -> Scene:
-    """추적 주제 하나의 장면. 화면은 지난 30일 추이선이고 음성은 오늘 확률이다(`corner.py`).
+def _named(title: str) -> str:
+    """제목만으로 선 한 문장. 질문형 제목에 "입니다"를 붙이면 "…선언할까입니다"가 된다."""
+    return f"{title}?" if title.endswith("까") else end_sentence(title)
 
-    **언제보다 얼마 올랐다·떨어졌다는 말은 읽지 않는다**(운영자 지시 2026-11-13 — 추이가 그래프로 한눈에 보이는데
-    말로 되풀이할 필요가 없다). 30일 전·어제 대비 수치는 화면 글과 검수 기록에만 둔다. 해설은 처음 다루는 날과 크게
-    움직인 날(`view["long"]`)에만 읽고, 나머지 날은 오늘 확률만 짧게 잇는다. 질문 문장은 읽지 않는다.
-    바로 뒤의 확률 문장이 같은 전망을 말하고, 코너 한 장면이 새 이슈 하나만큼 길어지면 영상이 한도를 넘는다.
-    **확률 뒤에는 그 수준이 금융시장에 무슨 뜻인지 한 문장(`view["meaning"]`)을 읽는다**(운영자 지시 2026-11-14: 현황만
-    읊지 말고 의미를 짧게 짚는다. `corner._attach_meanings`). 화면에는 띄우지 않고 검수 근거에 남긴다. 늘어난 길이는 새
-    이슈의 해설·보도 문장을 줄여 메운다(`highlights.PROMPT`).
-    """
+
+def _watch_scene(view: dict, shown_stamp: str, *, kicker: str, narration: str, options_at: float,
+                 extra: Sequence[str] = ()) -> Scene:
+    """추적 주제 하나의 장면. 화면은 지난 30일 추이선·오늘 확률이고 음성은 부르는 쪽이 정한다(`corner.py`)."""
     now, base = _points(view["now"]), _points(view["base"])
     yesterday = None if view["yesterday"] is None else _points(view["yesterday"])
     shown = f"{plain_number(now)}%"
     label, headline = view["label"], view["headline"]
-    lead = " ".join(part for part in (
-        watch_opener(headline, position, first_time=view["first_time"]),
-        end_sentence(to_polite_text(view["context"])) if view["long"] else "",
-    ) if part)
-    meaning = end_sentence(to_polite_text(view["meaning"])) if view.get("meaning") else ""
-    numbers = " ".join(part for part in (
-        speak_markets("binary", headline, [(label, shown, "", view.get("outlook"))]),
-        speak_leader_change(view["previous_leader"], label) if view.get("previous_leader") else "",
-        meaning,
-    ) if part)
-    narration = f"{lead} {numbers}"
     deadline = datetime.fromisoformat(view["end_date"].replace("Z", "+00:00"))
     first_day, last_day = view["points"][0][0], view["points"][-1][0]
     compared = [f"{view['base_days']}일 전 {plain_number(base)}% → 오늘 {shown} ({_signed(round(now - base, 1))})"]
     if yesterday is not None:
         compared.append(f"어제 {plain_number(yesterday)}% ({_signed(round(now - yesterday, 1))})")
     return Scene(
-        kind="watch", title=headline, kicker=f"계속 지켜보는 질문 · {view['day']}일째",
+        kind="watch", title=headline, kicker=kicker,
         body="\n".join([f"{label} — 예 {shown}", *compared]),
-        options=((label, shown, view["now"]),), narration=narration, options_at=len(lead) / len(narration),
+        options=((label, shown, view["now"]),), narration=narration, options_at=options_at,
         trend=tuple((day, value) for day, value in view["points"]),
         bullets=(f"{view['base_days']}일 전 · {plain_number(base)}%",
                  f"어제 · {plain_number(yesterday)}%" if yesterday is not None
@@ -199,8 +188,7 @@ def _watch_scene(view: dict, position: int, shown_stamp: str) -> Scene:
                   f"시장 {view['market_id']}: {view['market_question']} / 예 {shown}",
                   f"확률 기록: {first_day} ~ {last_day} · {len(view['points'])}일치(지난 기록은 원 출처의 일별 값, "
                   "그 뒤는 제작 때 읽은 값)",
-                  *compared,
-                  *([f"의미(음성만): {meaning}"] if meaning else []),
+                  *compared, *extra,
                   f"이벤트 종료 예정: {deadline:%Y-%m-%d %H:%M %z} (개별 판정 시각과 다를 수 있음)"),
         selection_note=f"추적 주제({view['theme']}) · {view['since']}부터 · 선정 점수 {view['score']}",
         # 새 이슈 장면과 같은 꼴로 그림 묘사를 싣는다(`media.attach_pictures`).
@@ -210,13 +198,154 @@ def _watch_scene(view: dict, position: int, shown_stamp: str) -> Scene:
     )
 
 
+# 숏폼은 추적 주제가 하루에 이만큼 움직였거나 1위가 바뀐 날에만 한 줄로 예고한다(운영자 승인 2026-11-30).
+TEASER_MOVE = .05
+
+
+def teaser_view(tracked: Sequence[dict]) -> dict | None:
+    """숏폼에 예고할 추적 주제 하나. 크게 움직인 것이 없으면 None이다."""
+    def move(view: dict) -> float:
+        return 0.0 if view.get("yesterday") is None else abs(view["now"] - view["yesterday"])
+    moved = [view for view in tracked if move(view) >= TEASER_MOVE - 1e-9 or view.get("previous_leader")]
+    return max(moved, key=move) if moved else None
+
+
+def _teaser_scene(view: dict, shown_stamp: str) -> Scene:
+    """숏폼의 추적 주제 한 줄. 언제보다 얼마 움직였다는 말은 읽지 않는다(운영자 지시 2026-11-13)."""
+    shown = f"{plain_number(_points(view['now']))}%"
+    lead = f"계속 지켜보는 질문도 하나 짚어 보겠습니다. {_named(view['headline'])}"
+    numbers = " ".join(part for part in (
+        speak_markets("binary", view["headline"], [(view["label"], shown, "", view.get("outlook"))]),
+        speak_leader_change(view["previous_leader"], view["label"]) if view.get("previous_leader") else "",
+        TEASER_END,
+    ) if part)
+    narration = f"{lead} {numbers}"
+    return _watch_scene(view, shown_stamp, kicker=f"계속 지켜보는 질문 · {view['day']}일째",
+                        narration=narration, options_at=len(lead) / len(narration))
+
+
+def _deep_scene(view: dict, position: int, shown_stamp: str) -> Scene:
+    """롱폼의 추적 주제. 일주일 호흡으로 정리한다(운영자 지시 2026-11-30). 숫자·날짜 문장은 코드가 쓴다."""
+    now = _points(view["now"])
+    last = date.fromisoformat(view["points"][-1][0])
+    week = [(day, value) for day, value in view["points"] if (last - date.fromisoformat(day)).days <= 7]
+    first_day, first = week[0]
+    low, high = min(value for _, value in week), max(value for _, value in week)
+    lead = " ".join((
+        f"{'먼저' if position == 0 else '다음으로'} 계속 지켜보는 질문입니다. {_named(view['headline'])}",
+        end_sentence(to_polite_text(view["context"])),
+    ))
+    sentences = [speak_markets("binary", view["headline"], [(view["label"], f"{plain_number(now)}%", "",
+                                                             view.get("outlook"))])]
+    moved = round(now - _points(first), 1)
+    ago = (last - date.fromisoformat(first_day)).days
+    since = "일주일 전" if ago == 7 else f"{ago}일 전"
+    sentences.append(
+        f"{since}에도 {plain_number(now)}%로, 한 주 동안 같은 자리에 있었습니다." if moved == 0 else
+        f"{since} {plain_number(_points(first))}%에서 {plain_number(abs(moved))}%포인트 "
+        f"{'올랐습니다' if moved > 0 else '내렸습니다'}.")
+    if round(_points(high) - _points(low), 1) >= 1:
+        sentences.append(f"한 주 사이에는 {plain_number(_points(low))}%에서 {plain_number(_points(high))}% 사이를 오갔습니다.")
+    steps = [(abs(value - before), day, before, value) for (_, before), (day, value) in zip(week, week[1:])]
+    if steps and max(steps)[0] >= .02:
+        _, day, before, value = max(steps)
+        sentences.append(f"가장 크게 움직인 날은 {spoken_day(day)}로, "
+                         f"{plain_number(_points(before))}%에서 {plain_number(_points(value))}%가 됐습니다.")
+    if view.get("previous_leader"):
+        sentences.append(speak_leader_change(view["previous_leader"], view["label"]))
+    others = [f"{label} {plain_number(_points(value))}%" for label, value in view.get("others") or ()]
+    if others:
+        sentences.append(f"같은 질문의 다른 선택지는 {', '.join(others)}입니다.")
+    if view.get("meaning"):
+        sentences.append(end_sentence(to_polite_text(view["meaning"])))
+    sentences.extend(end_sentence(to_polite_text(text)) for text in view.get("deep") or ())
+    sentences.append(f"이 질문은 {spoken_day(view['end_date'])}에 마감될 예정입니다.")
+    narration = f"{lead} {' '.join(sentences)}"
+    scene = _watch_scene(view, shown_stamp, kicker=f"계속 지켜보는 질문 · {view['day']}일째",
+                         narration=narration, options_at=len(lead) / len(narration),
+                         extra=tuple(f"해설(모델): {text}" for text in view.get("deep") or ()))
+    deadline = scene.bullets[-1]
+    return replace(scene, bullets=(
+        f"{since} · {plain_number(_points(first))}%",
+        f"한 주 범위 · {plain_number(_points(low))}~{plain_number(_points(high))}%", deadline))
+
+
+def _dollars(value: float) -> str:
+    """"2,330만 달러"·"1억 200만 달러". 십만 달러 아래는 버린다."""
+    ten_thousands = max(10, int(round(value / 100_000)) * 10)
+    hundred_millions, rest = divmod(ten_thousands, 10_000)
+    if hundred_millions:
+        return f"{hundred_millions}억 {rest:,}만 달러" if rest else f"{hundred_millions}억 달러"
+    return f"{rest:,}만 달러"
+
+
+def _versus(change: float | None) -> str:
+    """지난주와 견준 말."""
+    if change is None:
+        return ""
+    if change >= 1:
+        return f"지난주의 {plain_number(change + 1)}배입니다."
+    if abs(change) < .1:
+        return "지난주와 비슷합니다."
+    return f"지난주보다 {abs(change):.0%} {'늘었습니다' if change > 0 else '줄었습니다'}."
+
+
+def _interest_scene(rows: Sequence[dict], shown_stamp: str) -> Scene:
+    """한 주 동안 사람들의 관심(새로 모인 참여 규모)이 어디로 갔는지. `rows`는 `weekly.interest_trend`다."""
+    lead = "이번에는 한 주 동안 사람들의 관심이 어디로 모였는지 보겠습니다. 새로 늘어난 참여 규모를 기준으로 했습니다."
+    sentences = []
+    for position, row in enumerate(rows):
+        order = ("가장 많이 늘어난 주제는", "두 번째는", "세 번째는", "네 번째는", "다섯 번째는")[position]
+        share = f" 집계한 주제 전체의 {row['share']:.0%}입니다." if position == 0 else ""
+        sentences.append(" ".join(part for part in (
+            f"{order} {row['theme']}, 약 {_dollars(row['added'])}입니다.{share}", _versus(row.get("change"))) if part))
+    narration = f"{lead} {' '.join(sentences)}"
+    top = max(max(row["added"], row.get("previous") or 0) for row in rows)
+    return Scene(
+        kind="interest", title="한 주의 관심 추이", kicker="관심 추이", narration=narration,
+        body="\n".join(f"{row['theme']} — {_dollars(row['added'])}" for row in rows),
+        # 화면 막대: 이번 주는 options, 지난주는 trend. 값은 가장 긴 막대를 1로 한 길이다.
+        options=tuple((row["theme"], _dollars(row["added"]), row["added"] / top) for row in rows),
+        trend=tuple((row["theme"], (row.get("previous") or 0) / top) for row in rows),
+        options_at=len(lead) / len(narration), source_note=f"자료 기준 {shown_stamp}",
+        evidence=tuple(f"{row['theme']}: 이번 주 {row['added']:,.0f} USD · 지난주 "
+                       f"{'-' if row.get('previous') is None else format(row['previous'], ',.0f')} USD" for row in rows),
+        visual_query=_VISUAL_QUERIES["general"],
+    )
+
+
+_WEEKDAYS = "월화수목금토일"
+
+
+def _schedule_scene(items: Sequence[dict], shown_stamp: str) -> Scene:
+    """다음 주 주요 일정. `items`는 날짜순의 `weekly.official_schedule` 결과다(날짜는 현지 기준)."""
+    lead = "마지막으로 다음 주 주요 일정입니다."
+    days: dict[str, list[str]] = {}
+    for item in items:
+        days.setdefault(item["date"], []).append(item["name"])
+    sentences = [f"{spoken_day(day)} {_WEEKDAYS[date.fromisoformat(day).weekday()]}요일, {', '.join(names)}."
+                 for day, names in days.items()]
+    narration = f"{lead} {' '.join(sentences)}"
+    options = tuple((item["name"], f"{int(item['date'][5:7])}.{int(item['date'][8:10]):02d} "
+                                   f"({_WEEKDAYS[date.fromisoformat(item['date']).weekday()]})", 0.0)
+                    for item in items)
+    return Scene(
+        kind="schedule", title="다음 주 주요 일정", kicker="다음 주", narration=narration,
+        body="\n".join(f"{when} {name}" for name, when, _ in options), options=options,
+        options_at=len(lead) / len(narration), source_note=f"자료 기준 {shown_stamp}",
+        evidence=(*(f"{item['date']} {item['name']} · {item['source_name']} 공식 일정" for item in items),
+                  f"일정 출처: {', '.join(dict.fromkeys(item['source_name'] for item in items))}"),
+        visual_query=_VISUAL_QUERIES["general"],
+    )
+
+
 def build_scenario(
     snapshot: Snapshot, issues: list[dict], scripts: list[dict], *, production_date: date,
-    tracked: Sequence[dict] = (),
+    teaser: dict | None = None,
 ) -> Scenario:
-    """베팅 질문과 확률을 ID로 결합한다. 분야 합계나 홈페이지 문단을 사용하지 않는다.
+    """숏폼. 베팅 질문과 확률을 ID로 결합한다. 분야 합계나 홈페이지 문단을 사용하지 않는다.
 
-    `tracked`는 추적 코너의 재료(`corner.build`)다. 도입 바로 뒤, 새 이슈 앞에 선다.
+    `teaser`는 크게 움직인 추적 주제 하나(`teaser_view`)다. 새 이슈 뒤에 한 줄로 선다.
     """
     if not issues or len(issues) != len(scripts):
         raise ValueError("검증된 개별 이슈 원고가 필요합니다")
@@ -231,12 +360,58 @@ def build_scenario(
         # 질문을 띄워 바로 끌어들이고, 편수는 잔글씨 한 줄로 내린다.
         kind="intro", title=scripts[0]["headline"], kicker=f"오늘의 전망 · {production_date:%m.%d}",
         body=to_spoken_question(scripts[0]["question"]),
-        narration=opening_line(len(issues), production_date, tracked=len(tracked)),
-        bullets=(f"오늘의 질문 · {len(issues) + len(tracked)}개",),
+        narration=opening_line(len(issues), production_date),
+        bullets=(f"오늘의 질문 · {len(issues)}개",),
         source_note=f"자료 기준 {shown_stamp}",
         evidence=(issues[0]["title"],),
     )]
-    scenes.extend(_watch_scene(view, position, shown_stamp) for position, view in enumerate(tracked))
+    scenes.extend(_issue_scenes(issues, scripts, shown_stamp))
+    if teaser:
+        scenes.append(_teaser_scene(teaser, shown_stamp))
+    scenes.append(_outro(shown_stamp))
+    return Scenario(production_date.isoformat(), snapshot.generation_id, source_stamp, tuple(scenes),
+                    lead_label=issues[0]["sector_label"], lead_volume=_money(issues[0]["volume24hr"]))
+
+
+def _outro(shown_stamp: str) -> Scene:
+    # 마무리는 짧은 고지 한 줄이다. "조건"이라는 큰 글자 카드는 자리만 차지하고
+    # 아무것도 알려 주지 않았다. 화면 문구는 마무리 멘트와 같은 말을 한다.
+    return Scene(kind="outro", title="확률은 예측입니다", kicker="마무리", body=CLOSING_SCREEN,
+                 narration=CLOSING_LINE, source_note=f"자료 기준 {shown_stamp}")
+
+
+def build_long_scenario(
+    summary: dict, *, tracked: Sequence[dict], interest: Sequence[dict], schedule: Sequence[dict],
+    production_date: date,
+) -> Scenario:
+    """롱폼(주 1회): 추적 주제의 한 주 → 한 주의 관심 추이 → 다음 주 주요 일정(운영자 지시 2026-11-30).
+
+    그날의 새 질문은 알리지 않는다 — 그것은 숏폼의 몫이다.
+    """
+    if not (tracked or interest or schedule):
+        raise ValueError("롱폼에 담을 내용이 없습니다")
+    source_stamp = summary["generated_at"]
+    shown_stamp = datetime.fromisoformat(source_stamp).strftime("%m/%d %H:%M %z")
+    scenes = [Scene(
+        kind="intro", title="한 주 흐름", kicker=week_of_month(production_date),
+        body=", ".join(view["headline"] for view in tracked) or "한 주 흐름",
+        narration=long_opening_line(len(tracked), production_date),
+        source_note=f"자료 기준 {shown_stamp}",
+        evidence=(f"추적 {len(tracked)} · 관심 주제 {len(interest)} · 일정 {len(schedule)}",),
+    )]
+    scenes.extend(_deep_scene(view, position, shown_stamp) for position, view in enumerate(tracked))
+    if interest:
+        scenes.append(_interest_scene(interest, shown_stamp))
+    if schedule:
+        scenes.append(_schedule_scene(schedule, shown_stamp))
+    scenes.append(_outro(shown_stamp))
+    return Scenario(production_date.isoformat(), str(summary["generation_id"]), source_stamp, tuple(scenes),
+                    layout="long")
+
+
+def _issue_scenes(issues: list[dict], scripts: list[dict], shown_stamp: str) -> list[Scene]:
+    """숏폼의 새 이슈 장면들. 해설 한 문장과 선택지 둘만 담는다."""
+    scenes: list[Scene] = []
     opener_word = ""
     for index, (issue, script) in enumerate(zip(issues, scripts, strict=True)):
         if issue["id"] != script["id"]:
@@ -248,8 +423,8 @@ def build_scenario(
         markets = [market for market in issue["markets"] if market["id"] in labels]
         if len(markets) < min(len(issue["markets"]), 2):
             raise ValueError("개별 질문과 확률이 일치하지 않습니다")
-        if len(issues) >= 5 and len(markets) > 2:
-            # 이슈가 다섯이면 목록 화면에 세 줄이 들어가지 않는다(`render._list_layout`). 확률 높은 둘만 남긴다.
+        if len(markets) > 2:
+            # 숏폼은 확률 높은 둘만 읽는다(운영자 승인 2026-11-30 — 이슈 셋이 길이 한도에 들게).
             keep = {m["id"] for m in sorted(markets, key=lambda m: -m["yes_probability"])[:2]}
             markets = [market for market in markets if market["id"] in keep]
         side = markets[0].get("side", "yes")
@@ -282,7 +457,7 @@ def build_scenario(
         # 장면을 여는 말은 원고가 이슈마다 다르게 쓴다(`lead_in`). **확률을 읽은 뒤에는 아무 풀이도 붙이지 않는다**
         # (운영자 지시 2026-11-13: "기준에 따라 엇갈립니다" 같은 말은 뜻도 없고 틀리게 쓰였으며 기계가 쓴 글로 들린다.
         # 그 전에는 `speech.consensus_mood`가 "팽팽하게 갈립니다"·"기준에 따라 엇갈립니다"를 붙였다). 다시 넣지 않는다.
-        opener = _placed(script.get("lead_in"), index, len(issues), after_corner=bool(tracked))
+        opener = _placed(script.get("lead_in"), index, len(issues))
         if opener:
             # 원고가 장면마다 같은 이음말로 열면("이번에는 …", "이번에는 …") 둘째부터 그 말을 뗀다.
             words = opener.split()
@@ -291,14 +466,14 @@ def build_scenario(
             opener_word = words[0]
         # 여는 말 다음에 그날 실제 보도 한 문장(`news_hook`)을 넣어, 숫자를 읽기 전에 왜 지금 이 질문인지가
         # 들리게 한다(운영자 요청 2026-10-08). 맞는 기사가 없던 이슈는 예전처럼 해설로 바로 간다.
+        hook = _joined(script.get("news_hook") or "")
+        context = end_sentence(to_polite_text(script["context"]))
         lead = " ".join(part for part in (
-            # 추적 코너에서 새 이슈로 넘어가는 말.
-            NEW_ISSUES_LINE if tracked and index == 0 else "",
             # 여는 말이 "먼저 국제유가부터 보면,"처럼 쉼표로 끝나면 마침표를 붙이지 않고 다음 문장으로 잇는다 —
             # 장면마다 짧은 평서문이 마침표로 끊기면 기계가 읽는 것처럼 들렸다(운영자 지적 2026-10-08).
             _joined(opener) if opener else transition(index, issue["sector_label"]),
-            _joined(script.get("news_hook") or ""),
-            end_sentence(to_polite_text(script["context"])),
+            # 숏폼은 설명 한 문장만 읽는다 — 그날 보도가 있으면 보도, 없으면 해설이다.
+            hook or context,
             to_spoken_question(script["question"]),
         ) if part)
         markets_line = speak_markets(issue.get("event_type", ""), script["headline"], spoken, side=side)
@@ -332,13 +507,4 @@ def build_scenario(
             event_id=issue["id"],
             market_ids=tuple(m["id"] for m in markets),
         ))
-    # 마무리는 짧은 고지 한 줄이다. "조건"이라는 큰 글자 카드는 자리만 차지하고
-    # 아무것도 알려 주지 않았다. 화면 문구는 마무리 멘트와 같은 말을 한다.
-    scenes.append(Scene(
-        kind="outro", title="확률은 예측입니다", kicker="마무리",
-        body=CLOSING_SCREEN,
-        narration=CLOSING_LINE,
-        source_note=f"자료 기준 {shown_stamp}",
-    ))
-    return Scenario(production_date.isoformat(), snapshot.generation_id, source_stamp, tuple(scenes),
-                    lead_label=issues[0]["sector_label"], lead_volume=_money(issues[0]["volume24hr"]))
+    return scenes

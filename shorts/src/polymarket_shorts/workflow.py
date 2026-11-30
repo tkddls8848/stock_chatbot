@@ -91,6 +91,7 @@ def _scenario(payload: dict) -> Scenario:
                               for k, v in row.items() if k in names})
                      for row in payload["scenes"]),
         lead_label=payload.get("lead_label", ""), lead_volume=payload.get("lead_volume", ""),
+        layout=payload.get("layout", "short"),
     )
 
 

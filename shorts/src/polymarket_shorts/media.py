@@ -61,7 +61,8 @@ def background_for(kind: str, visual_query: str, root: Path = ASSET_DIR) -> Path
 # 모델이 받는 크기는 16의 배수다.
 WINDOW_SIZE = (1248, 400)
 CUT_SIZE = (720, 1280)
-_SIZES = {"wide": WINDOW_SIZE, "tall": CUT_SIZE}
+SCREEN_SIZE = (1344, 768)  # 롱폼(가로)의 여는 컷과 그림 칸
+_SIZES = {"wide": WINDOW_SIZE, "tall": CUT_SIZE, "screen": SCREEN_SIZE}
 # 주제는 원고가 쓴 사물·풍경 묘사(`image_scene`)다. 글자·로고·국기·사람은 넣지 않는다 — 사람은 실존 인물의 얼굴이
 # 그려지는 것을 막으려는 것이다(원제에 정치인 이름이 자주 들어간다). 색은 화면의 남색 바탕에 맞춘다.
 _PROMPT = (
@@ -163,7 +164,8 @@ def _subject(scene: Scene) -> str:
 def _stored(scene: Scene, shape: str) -> Path | None:
     """이 장면의 분야에 맞는 저장 그림. 분야는 `visual_query`의 앞머리로 안다(`scenario._VISUAL_QUERIES`)."""
     sector = next((key for key, query in _VISUAL_QUERIES.items() if scene.visual_query.startswith(query)), "general")
-    path = PICTURE_DIR / f"{sector}-{shape}.jpg"
+    # 저장 그림은 창·세로 비율만 있다. 가로 화면 자리는 창 그림을 잘라 채운다.
+    path = PICTURE_DIR / f"{sector}-{'wide' if shape == 'screen' else shape}.jpg"
     try:
         with Image.open(path) as image:
             image.verify()
@@ -177,6 +179,7 @@ def attach_pictures(scenario: Scenario, day_dir: Path, settings: Settings) -> tu
     """장면에 그림 파일을 붙인 시나리오와 감사 기록.
 
     - 추적 장면: 그림 창용 가로 그림과 여는 컷용 세로 그림. 주제가 추적되는 동안 `watch/pictures/`에 두고 매일 쓴다.
+    - 롱폼의 추적 장면: 가로 화면용 한 장(여는 컷과 그림 칸이 함께 쓴다). 관심 추이·일정 장면은 그림이 없다.
     - 새 이슈 장면: 그림 창용 가로 그림. 그날 폴더에 둔다(보관 기간이 지나면 폴더와 함께 지워진다). 이슈가 많아
       목록 화면에 그림 창을 둘 자리가 없는 날(`render.LIST_PICTURE_ROWS`)은 그리지 않는다.
 
@@ -187,6 +190,7 @@ def attach_pictures(scenario: Scenario, day_dir: Path, settings: Settings) -> tu
     if not (settings.visuals_enabled and settings.editor_account_id and settings.editor_api_token):
         return scenario, {"status": "그림을 그리지 않음"}
     started = time.monotonic()
+    long = scenario.layout == "long"
     listed = sum(scene.kind == "consensus" for scene in scenario.scenes) <= LIST_PICTURE_ROWS
     report: list[dict[str, str]] = []
     scenes = []
@@ -195,8 +199,9 @@ def attach_pictures(scenario: Scenario, day_dir: Path, settings: Settings) -> tu
         wanted: dict[str, tuple[Path, str]] = {}
         if subject and scene.event_id and scene.kind == "watch":
             kept = watch_dir(settings) / "pictures"
-            wanted = {"picture": (kept / f"{scene.event_id}-wide.jpg", "wide"),
-                      "cut": (kept / f"{scene.event_id}-tall.jpg", "tall")}
+            wanted = ({"cut": (kept / f"{scene.event_id}-screen.jpg", "screen")} if long else
+                      {"picture": (kept / f"{scene.event_id}-wide.jpg", "wide"),
+                       "cut": (kept / f"{scene.event_id}-tall.jpg", "tall")})
         elif subject and scene.event_id and scene.kind == "consensus" and listed:
             wanted = {"picture": (day_dir / "pictures" / f"{scene.event_id}-wide.jpg", "wide")}
         made, notes = {}, []

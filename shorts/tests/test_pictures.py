@@ -27,7 +27,7 @@ def _view(**changes):
             "market_id": "hold", "market_question": "Will the Fed hold rates in January?",
             "headline": "연준 1월 금리 결정", "question": "연준이 1월에 금리를 어떻게 결정할까요?",
             "context": "연준의 1월 결정은 미 국채 금리와 달러의 방향에 닿습니다", "label": "동결",
-            "outlook": "연준이 1월에 금리를 동결할", "previous_leader": None, "long": False,
+            "outlook": "연준이 1월에 금리를 동결할", "previous_leader": None,
             "image_scene": "a brass balance scale on dark marble", **corner.trend(FED, TODAY), **changes}
 
 
@@ -35,7 +35,7 @@ def _view(**changes):
 def scenario(issue_source):
     snapshot, _, _, issue, script = issue_source
     return build_scenario(snapshot, [issue], [{**script, "image_scene": "oil tankers crossing a narrow strait"}],
-                          production_date=TODAY, tracked=[_view()])
+                          production_date=TODAY, teaser=_view())
 
 
 @pytest.fixture
@@ -70,14 +70,14 @@ def test_each_question_gets_its_picture_and_a_tracked_one_keeps_it(scenario, set
 
     made, report = media.attach_pictures(scenario, day, settings)
 
-    watch, issue = made.scenes[1], made.scenes[2]
+    issue, watch = made.scenes[1], made.scenes[2]
     kept = watch_dir(settings) / "pictures"
     # 추적 장면은 그림 창용 가로 그림과 여는 컷용 세로 그림을 추적 폴더에, 새 이슈는 가로 그림을 그날 폴더에 둔다.
     assert watch.picture == str(kept / "fed-wide.jpg") and watch.cut == str(kept / "fed-tall.jpg")
     assert issue.picture == str(day / "pictures" / "e1-wide.jpg") and issue.cut == ""
-    assert drawn == [("a brass balance scale on dark marble", media.WINDOW_SIZE),
-                     ("a brass balance scale on dark marble", media.CUT_SIZE),
-                     ("oil tankers crossing a narrow strait", media.WINDOW_SIZE)]
+    assert drawn == [("oil tankers crossing a narrow strait", media.WINDOW_SIZE),
+                     ("a brass balance scale on dark marble", media.WINDOW_SIZE),
+                     ("a brass balance scale on dark marble", media.CUT_SIZE)]
     with Image.open(watch.cut) as tall:
         assert tall.size == media.CUT_SIZE
     assert made.scenes[0].picture == made.scenes[-1].picture == ""
@@ -85,24 +85,24 @@ def test_each_question_gets_its_picture_and_a_tracked_one_keeps_it(scenario, set
     assert [row["outcome"] for row in report["pictures"]] == ["새로 그림"] * 3
     # 다음 날(다른 날짜 폴더)에도 추적 주제는 같은 그림을 쓰고, 새 이슈만 새로 그린다.
     again, report = media.attach_pictures(scenario, tmp_path / "next", settings)
-    assert again.scenes[1].picture == watch.picture and len(drawn) == 4
-    assert [row["outcome"] for row in report["pictures"]] == ["있던 그림", "있던 그림", "새로 그림"]
+    assert again.scenes[2].picture == watch.picture and len(drawn) == 4
+    assert [row["outcome"] for row in report["pictures"]] == ["새로 그림", "있던 그림", "있던 그림"]
 
 
 def test_a_picture_showing_people_or_text_is_redrawn_and_given_up_after_three(scenario, settings, tmp_path, painter):
     drawn, flags = painter
-    flags.extend([["글자"], [], ["사람"], ["글자"], ["사람", "글자"]])
+    # 새 이슈 그림은 통과, 추적 가로 그림은 두 번째에 통과, 세로 그림은 세 번 모두 걸린다.
+    flags.extend([[], ["글자"], [], ["사람"], ["글자"], ["사람", "글자"]])
 
     made, report = media.attach_pictures(scenario, tmp_path / "day", settings)
 
-    # 가로 그림은 두 번째에 통과했고, 세로 그림은 세 번 모두 걸려 저장 그림으로 간다. 여는 컷은 빠지지 않는다.
     tall = watch_dir(settings) / "pictures" / "fed-tall.jpg"
-    assert made.scenes[1].picture and made.scenes[1].cut == str(tall)
-    assert report["pictures"][1]["outcome"] == "저장 그림(3번 모두 사람·글자가 보임)"
-    assert len(drawn) == 2 + 3 + 1
+    assert made.scenes[2].picture and made.scenes[2].cut == str(tall)
+    assert report["pictures"][2]["outcome"] == "저장 그림(3번 모두 사람·글자가 보임)"
+    assert len(drawn) == 1 + 2 + 3
     # 같은 묘사로 매일 세 번씩 다시 그리지 않게 저장 그림을 그 주제의 그림으로 둔다.
     assert tall.read_bytes() == (media.PICTURE_DIR / "general-tall.jpg").read_bytes()
-    assert made.scenes[1].evidence[-1].startswith("그림: 새로 그림 / 저장 그림(3번 모두")
+    assert made.scenes[2].evidence[-1].startswith("그림: 새로 그림 / 저장 그림(3번 모두")
     media.attach_pictures(scenario, tmp_path / "day", settings)
     assert len(drawn) == 6
 
@@ -117,9 +117,9 @@ def test_a_drawing_that_fails_is_replaced_by_the_stored_picture_of_its_field(sce
     made, report = media.attach_pictures(scenario, tmp_path / "day", settings)
 
     # 추적 장면은 일반 풍경, 연준 이슈는 거시 분야의 저장 그림이다. 화면의 그림 자리는 비지 않는다.
-    assert made.scenes[1].picture == str(media.PICTURE_DIR / "general-wide.jpg")
-    assert made.scenes[1].cut == str(media.PICTURE_DIR / "general-tall.jpg")
-    assert made.scenes[2].picture == str(media.PICTURE_DIR / "macro-wide.jpg")
+    assert made.scenes[2].picture == str(media.PICTURE_DIR / "general-wide.jpg")
+    assert made.scenes[2].cut == str(media.PICTURE_DIR / "general-tall.jpg")
+    assert made.scenes[1].picture == str(media.PICTURE_DIR / "macro-wide.jpg")
     assert all(row["outcome"] == "저장 그림(down)" for row in report["pictures"])
     # 호출 실패는 그날만 대신한다. 추적 폴더에 남기지 않아 다음 제작 때 다시 그린다.
     assert not (watch_dir(settings) / "pictures").exists() and len(calls) == 3
@@ -154,9 +154,8 @@ def test_pictures_stop_when_they_have_taken_too_long(scenario, settings, tmp_pat
     made, report = media.attach_pictures(scenario, tmp_path / "day", settings)
 
     # 첫 장을 그린 뒤 한도를 넘겼다. 남은 그림은 묻지 않고 저장 그림으로 간다.
-    assert len(drawn) == 1 and made.scenes[1].picture.endswith("fed-wide.jpg")
-    assert made.scenes[1].cut == str(media.PICTURE_DIR / "general-tall.jpg")
-    assert made.scenes[2].picture == str(media.PICTURE_DIR / "macro-wide.jpg")
+    assert len(drawn) == 1 and made.scenes[1].picture.endswith("e1-wide.jpg")
+    assert made.scenes[2].cut == str(media.PICTURE_DIR / "general-tall.jpg")
     assert [row["outcome"] for row in report["pictures"][1:]] == ["저장 그림(그림에 쓸 시간을 넘김)"] * 2
 
 
@@ -166,10 +165,10 @@ def test_nothing_is_drawn_without_credentials_or_for_a_crowded_list(scenario, se
         assert media.attach_pictures(scenario, tmp_path / "day", off)[0] is scenario
     assert not drawn
     # 새 이슈가 넷이면 목록 화면에 그림 창을 둘 자리가 없어 이슈 그림을 그리지 않는다. 추적 장면은 그대로 그린다.
-    issues = tuple(replace(scenario.scenes[2], event_id=f"e{n}") for n in range(4))
-    crowded = replace(scenario, scenes=(*scenario.scenes[:2], *issues, scenario.scenes[-1]))
+    issues = tuple(replace(scenario.scenes[1], event_id=f"e{n}") for n in range(4))
+    crowded = replace(scenario, scenes=(scenario.scenes[0], *issues, *scenario.scenes[2:]))
     made, _ = media.attach_pictures(crowded, tmp_path / "day", settings)
-    assert [bool(scene.picture) for scene in made.scenes] == [False, True, False, False, False, False, False]
+    assert [bool(scene.picture) for scene in made.scenes] == [False, False, False, False, False, True, False]
 
 
 def test_models_are_asked_in_their_own_request_shapes(settings, monkeypatch):
@@ -233,12 +232,12 @@ def test_the_tracked_script_keeps_its_picture_description(tmp_path, monkeypatch)
 
 
 def test_scenes_carry_the_description_to_draw(scenario, issue_source):
-    assert scenario.scenes[1].visual_query.endswith("topic: a brass balance scale on dark marble")
-    assert scenario.scenes[2].visual_query.endswith("topic: oil tankers crossing a narrow strait")
+    assert scenario.scenes[2].visual_query.endswith("topic: a brass balance scale on dark marble")
+    assert scenario.scenes[1].visual_query.endswith("topic: oil tankers crossing a narrow strait")
     # 묘사가 없는 추적 주제(예전에 쓴 글)는 기본 풍경을 그린다.
     snapshot, _, _, issue, script = issue_source
-    plain = build_scenario(snapshot, [issue], [script], production_date=TODAY, tracked=[_view(image_scene=None)])
-    assert "topic: a quiet financial district skyline" in plain.scenes[1].visual_query
+    plain = build_scenario(snapshot, [issue], [script], production_date=TODAY, teaser=_view(image_scene=None))
+    assert "topic: a quiet financial district skyline" in plain.scenes[2].visual_query
 
 
 def test_daily_preparation_attaches_pictures_and_records_them(tmp_path, monkeypatch, issue_source):
@@ -291,7 +290,7 @@ def _frame(tmp_path, name, draw):
 
 @requires_cjk_font
 def test_a_tracked_scene_shows_its_picture_behind_the_title_only(scenario, tmp_path, cjk_font):
-    scene = scenario.scenes[1]
+    scene = scenario.scenes[2]
     pictured = replace(scene, picture=_picture(tmp_path / "wide.jpg"))
     plain = _frame(tmp_path, "plain.png", lambda path: render.render_frame(scene, path, font_path=cjk_font, index=2, total=4))
     shown = _frame(tmp_path, "shown.png", lambda path: render.render_frame(pictured, path, font_path=cjk_font, index=2, total=4))
@@ -314,7 +313,7 @@ def test_a_tracked_scene_shows_its_picture_behind_the_title_only(scenario, tmp_p
 
 @requires_cjk_font
 def test_the_opening_cut_fills_the_screen_and_leaves_the_caption_band_dark(scenario, tmp_path, cjk_font):
-    scene = replace(scenario.scenes[1], cut=_picture(tmp_path / "tall.jpg", size=(720, 1280)))
+    scene = replace(scenario.scenes[2], cut=_picture(tmp_path / "tall.jpg", size=(720, 1280)))
 
     cut = _frame(tmp_path, "cut.png", lambda path: render.render_cut_frame(scene, path, font_path=cjk_font, index=2, total=4))
 
@@ -331,7 +330,7 @@ def test_the_opening_cut_fills_the_screen_and_leaves_the_caption_band_dark(scena
 
 
 def test_the_cut_takes_at_most_half_of_the_words_before_the_number(scenario):
-    scene = scenario.scenes[1]
+    scene = scenario.scenes[2]
 
     long = render._watch_beats(replace(scene, options_at=.5), 20.0, cut=True)
     short = render._watch_beats(replace(scene, options_at=.3), 9.0, cut=True)
@@ -347,7 +346,7 @@ def test_the_cut_takes_at_most_half_of_the_words_before_the_number(scenario):
 
 @requires_cjk_font
 def test_the_list_keeps_its_picture_window_even_when_one_question_has_no_picture(scenario, tmp_path, cjk_font):
-    row = scenario.scenes[2]
+    row = scenario.scenes[1]
     first = replace(row, picture=_picture(tmp_path / "a.jpg", (200, 120, 40)))
     second = replace(row, title="둘째 질문", picture=_picture(tmp_path / "b.jpg", (40, 120, 200)))
     three = tuple((label, "40%", .4) for label in ("가", "나", "다"))
@@ -431,11 +430,11 @@ def test_review_can_only_take_a_picture_out(scenario):
     metadata = metadata_for(pictured)
     patch = {"summary": "그림 빼기", "metadata": {}, "scene_order": [1, 2, 3, 4], "tts_rate": "+0%"}
 
-    edited, _, _ = workflow.apply_edit(pictured, metadata, {**patch, "changes": [{"scene": 2, "picture": ""}]},
+    edited, _, _ = workflow.apply_edit(pictured, metadata, {**patch, "changes": [{"scene": 3, "picture": ""}]},
                                        Settings.from_env())
 
-    assert edited.scenes[1].picture == "" and edited.scenes[1].cut == ""
-    assert edited.scenes[1].narration == pictured.scenes[1].narration
+    assert edited.scenes[2].picture == "" and edited.scenes[2].cut == ""
+    assert edited.scenes[2].narration == pictured.scenes[2].narration
     with pytest.raises(workflow.ReviewError, match="뺄 수만"):
-        workflow.apply_edit(pictured, metadata, {**patch, "changes": [{"scene": 2, "picture": "/etc/passwd"}]},
+        workflow.apply_edit(pictured, metadata, {**patch, "changes": [{"scene": 3, "picture": "/etc/passwd"}]},
                             Settings.from_env())

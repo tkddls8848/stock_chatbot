@@ -187,6 +187,10 @@ def shorts_url(video_id: str) -> str:
     return f"https://www.youtube.com/shorts/{video_id}"
 
 
+def _video_url(video_id: str, long: bool) -> str:
+    return f"https://www.youtube.com/watch?v={video_id}" if long else shorts_url(video_id)
+
+
 def _shorts_problem(video: Path, settings: Settings) -> str | None:
     """쇼츠 조건(세로·180초 이하)을 어기면 그 이유."""
     import json as _json_module
@@ -236,6 +240,7 @@ def upload(root: Path, settings: Settings, *, workflow_locked: bool = False) -> 
             if record.get("status") != "reviewed":
                 return {**empty, "status": "not_reviewed"}
             metadata = _metadata(record, settings)
+            long = _read(target / "scenario.json").get("layout") == "long"
             video = (target / str(record.get("video", ""))).resolve()
             if not video.is_relative_to(target.resolve()) or not video.is_file() or not video.stat().st_size:
                 raise ReviewError("검수한 영상 파일이 없습니다")
@@ -246,22 +251,24 @@ def upload(root: Path, settings: Settings, *, workflow_locked: bool = False) -> 
             entry = history.get("revisions", {}).get(identifier, {})
             if entry.get("video_id"):
                 return {"status": "already_uploaded", "video_id": entry["video_id"],
-                        "url": shorts_url(entry["video_id"]),
+                        "url": _video_url(entry["video_id"], long),
                         "comment": _comment(target / "upload.json", history, identifier, metadata, settings)}
-            problem = _shorts_problem(video, settings)
+            problem = None if long else _shorts_problem(video, settings)
             if problem:
                 return {**empty, "status": "not_shorts", "reason": problem}
             if not all((settings.google_client_id, settings.google_client_secret, settings.youtube_refresh_token)):
                 return {**empty, "status": "no_credentials"}
             video_id = _send(target / "upload.json", history, identifier, metadata, video, settings)
             comment = _comment(target / "upload.json", history, identifier, metadata, settings)
-            pruned = prune(settings, keep_id=video_id)
-        try:
-            publish_latest(root.parent, settings)
-        except OSError:
-            # 게시는 이미 끝났다. 웹 첫 화면은 다음 게시 때 따라잡는다.
-            logger.warning("오늘의 영상 공개 파일을 쓰지 못했습니다", exc_info=True)
-        return {"status": "uploaded", "video_id": video_id, "url": shorts_url(video_id), "comment": comment,
+            # 보존 개수 정리와 웹 "오늘의 영상"은 숏폼 몫이다.
+            pruned = None if long else prune(settings, keep_id=video_id)
+        if not long:
+            try:
+                publish_latest(root.parent, settings)
+            except OSError:
+                # 게시는 이미 끝났다. 웹 첫 화면은 다음 게시 때 따라잡는다.
+                logger.warning("오늘의 영상 공개 파일을 쓰지 못했습니다", exc_info=True)
+        return {"status": "uploaded", "video_id": video_id, "url": _video_url(video_id, long), "comment": comment,
                 "pruned": pruned}
 
 

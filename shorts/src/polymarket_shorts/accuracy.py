@@ -33,7 +33,9 @@ def collect(settings) -> int:
 
     records = read_json(_path(settings)).get("records", {})
     added = 0
-    days = sorted(settings.output_dir.iterdir()) if settings.output_dir.is_dir() else []
+    # 롱폼(`long/<날짜>`)의 추적 질문도 같은 날짜로 센다.
+    days = sorted((day for base in (settings.output_dir, settings.output_dir / "long") if base.is_dir()
+                   for day in base.iterdir()), key=lambda path: path.name)
     for day in days:
         if not day.is_dir() or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day.name):
             continue

@@ -15,7 +15,8 @@ from .review import REVIEW_FILE, ReviewError, complete_review, operation_lock, r
 
 GATE_FILE = "approval.json"
 # 가운데 "ko"는 영어판을 두던 때의 언어 칸이다. 이미 전달한 원고 버튼·승인 기록이 이 형식이라 그대로 둔다.
-_TOKEN = re.compile(r"(\d{4}-\d{2}-\d{2})-ko-([a-f0-9]{32})")
+# 롱폼(`long/<날짜>`)은 그 칸이 "long"이다.
+_TOKEN = re.compile(r"(\d{4}-\d{2}-\d{2})-(ko|long)-([a-f0-9]{32})")
 
 
 def _read(path: Path) -> dict:
@@ -28,12 +29,16 @@ def _read(path: Path) -> dict:
     return value
 
 
-def _identity(root: Path, settings: Settings) -> str:
+def _identity(root: Path, settings: Settings) -> tuple[str, str]:
+    """(제작일, 종류). 종류는 숏폼 "ko", 롱폼 "long"이다."""
     try:
         relative = root.resolve().relative_to(settings.output_dir.resolve())
     except ValueError:
         raise ReviewError("검수 제작일 폴더가 저장소 밖에 있습니다") from None
     parts = relative.parts
+    kind = "ko"
+    if len(parts) == 2 and parts[0] == "long":
+        kind, parts = "long", parts[1:]
     if len(parts) != 1:
         raise ReviewError("검수 제작일 폴더가 올바르지 않습니다")
     day = parts[0]
@@ -42,7 +47,7 @@ def _identity(root: Path, settings: Settings) -> str:
             raise ValueError
     except ValueError:
         raise ReviewError("검수 제작일이 올바르지 않습니다") from None
-    return day
+    return day, kind
 
 
 def _fingerprint(root: Path) -> tuple[Path, str]:
@@ -81,7 +86,8 @@ def _token_root(settings: Settings, token: str) -> Path:
     match = _TOKEN.fullmatch(token)
     if not match:
         raise ReviewError("검수 요청 번호가 올바르지 않습니다")
-    root = settings.output_dir / match[1]
+    base = settings.output_dir / "long" if match[2] == "long" else settings.output_dir
+    root = base / match[1]
     _identity(root, settings)
     if not (root / GATE_FILE).is_file():
         raise ReviewError("등록된 검수 요청이 없습니다")
@@ -99,7 +105,7 @@ def resolve_root(settings: Settings, token: str, *, workflow_locked: bool = Fals
 def register(root: Path, settings: Settings, *, workflow_locked: bool = False) -> dict:
     """새 제작·수정 성공 뒤 호출한다. 전달 확인 전에는 시계를 시작하지 않는다."""
     root = root.resolve()
-    day = _identity(root, settings)
+    day, kind = _identity(root, settings)
     with nullcontext() if workflow_locked else operation_lock(root, ".workflow.lock"):
         _, fingerprint = _fingerprint(root)
         path = root / GATE_FILE
@@ -107,7 +113,7 @@ def register(root: Path, settings: Settings, *, workflow_locked: bool = False) -
         if previous.get("fingerprint") == fingerprint:
             return previous
         gate = {
-            "token": f"{day}-ko-{fingerprint}", "fingerprint": fingerprint,
+            "token": f"{day}-{kind}-{fingerprint}", "fingerprint": fingerprint,
             "date": day, "state": "pending",
             "created_at": now().isoformat(), "delivered_at": None, "deadline": None,
             "timeout_minutes": settings.review_timeout_minutes,
@@ -117,8 +123,10 @@ def register(root: Path, settings: Settings, *, workflow_locked: bool = False) -
 
 
 def _roots(settings: Settings):
-    if settings.output_dir.is_dir():
-        for root in sorted(settings.output_dir.iterdir()):
+    for base in (settings.output_dir, settings.output_dir / "long"):
+        if not base.is_dir():
+            continue
+        for root in sorted(base.iterdir()):
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", root.name) and (root / GATE_FILE).is_file():
                 yield root.resolve()
 

@@ -26,6 +26,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="하루 한 편 Polymarket 컨센서스 쇼츠 제작")
     parser.add_argument("--date", help="제작일 YYYY-MM-DD, 기본값은 한국 날짜")
     parser.add_argument("--force", action="store_true", help="오늘 산출물이 있어도 다시 제작")
+    parser.add_argument("--long", action="store_true", help="주간 롱폼만 지금 제작(요일과 무관)")
     parser.add_argument("--plan", type=Path, help="정제·검수된 editorial.json을 재요약 없이 영상화")
     parser.add_argument("--review", type=Path, metavar="DIR", help="산출물 폴더의 검수 원고를 출력")
     parser.add_argument("--workflow", type=Path, metavar="DIR", help="기존 산출물을 자연어로 검수하고 수정")
@@ -61,6 +62,8 @@ def main() -> None:
     chosen = [name for name in _GATES if getattr(args, name)]
     if len(chosen) > 1:
         parser.error("--accuracy, --plan, --review, --workflow, --browser, --status, --edit, --complete, --upload, --youtube-auth, --youtube-prune는 한 번에 하나만 씁니다")
+    if args.long and (chosen or args.interactive):
+        parser.error("--long은 --date, --force와만 함께 씁니다")
     if chosen and (args.date or args.force):
         parser.error(f"--{chosen[0]}은 --date, --force와 함께 쓸 수 없습니다")
     if args.interactive and chosen and chosen != ["plan"]:
@@ -144,7 +147,10 @@ def main() -> None:
         if args.review:
             print(read_script(args.review.resolve()))
             return
-        if args.scheduled:
+        if args.long:
+            payload = _produce_long(
+                settings, production_date=date.fromisoformat(args.date) if args.date else None, force=args.force)
+        elif args.scheduled:
             from .attempts import run
             payload = run(settings, lambda: _produce_today(settings))
         elif args.plan:
@@ -170,14 +176,42 @@ def main() -> None:
     print(json.dumps(payload, ensure_ascii=False))
 
 
+def _produce_long(settings: Settings, *, production_date: date | None = None, force: bool = False) -> dict:
+    from .pipeline import long_dir, produce_long
+
+    result = asdict(produce_long(settings, production_date=production_date, force=force))
+    result["approval"] = _queue_review(result, long_dir(settings) / result["date"], settings)
+    return result
+
+
 def _produce_today(settings: Settings, *, production_date: date | None = None, force: bool = False) -> dict:
+    """숏폼을 만들고, 롱폼 요일(`Settings.long_weekday`)이면 이어서 롱폼도 만든다.
+
+    숏폼이 실패해도 롱폼은 만든다. 실패는 끝에 다시 올려 예약 시도 횟수에 남긴다 — 다시 시도할 때 성공한 쪽은
+    `already_produced`로 지나간다.
+    """
     from .pipeline import produce_daily, prune_old_days
 
     # 새로 렌더하기 전에 보관 기간이 지난 제작일 폴더부터 비워 디스크 여유를 만든다.
     prune_old_days(settings, datetime.now(settings.timezone).date())
+    day = production_date or datetime.now(settings.timezone).date()
+    payload: dict = {}
+    failure: Exception | None = None
     try:
-        payload = asdict(produce_daily(settings, production_date=production_date, force=force))
-        payload["approval"] = _queue_review(payload, settings)
+        try:
+            payload = asdict(produce_daily(settings, production_date=production_date, force=force))
+            payload["approval"] = _queue_review(payload, settings.output_dir / payload["date"], settings)
+        except Exception as exc:
+            logging.getLogger(__name__).exception("숏폼 제작 실패")
+            failure = exc
+        if day.weekday() == settings.long_weekday:
+            try:
+                payload["long"] = _produce_long(settings, production_date=day, force=force)
+            except Exception as exc:
+                logging.getLogger(__name__).exception("롱폼 제작 실패")
+                failure = failure or RuntimeError(f"롱폼 제작 실패: {exc}")
+        if failure:
+            raise failure
         return payload
     finally:
         try:
@@ -187,11 +221,10 @@ def _produce_today(settings: Settings, *, production_date: date | None = None, f
             logging.getLogger(__name__).warning("컨센서스 결과 정산 실패: 다음 실행에서 다시 확인합니다")
 
 
-def _queue_review(payload: dict, settings: Settings) -> dict | None:
+def _queue_review(payload: dict, root: Path, settings: Settings) -> dict | None:
     """새 영상만 검토 큐에 넣는다. 기존 영상은 배포·재실행만으로 자동 승인하지 않는다."""
     from .approval import register
 
-    root = settings.output_dir / payload["date"]
     if payload.get("status") == "already_produced":
         from .workflow import current_target
         record_path = current_target(root) / "review.json"

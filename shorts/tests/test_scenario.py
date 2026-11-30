@@ -179,16 +179,14 @@ def test_a_yes_no_question_with_more_no_shows_and_says_no(issue_source):
     assert "11.5%" not in scene.narration and scene.body == "10월 금리 동결 — 아니오 88.5%"
 
 
-def test_three_choices_are_shown_but_a_five_issue_day_keeps_two(issue_source):
-    """이슈가 다섯이면 목록 화면에 세 줄이 들어가지 않는다(`render._list_layout`)."""
+def test_a_short_keeps_the_two_likeliest_choices(issue_source):
+    """숏폼은 이슈 셋이 길이 한도에 들게 확률 높은 둘만 읽는다(2026-11-30)."""
     snapshot, _, _, issue, script = issue_source
     issue, script = _with_third(issue, script)
+
     scene = build_scenario(snapshot, [issue], [script], production_date=date(2026, 9, 23)).scenes[1]
-    assert [option[1] for option in scene.options] == ["55%", "40%", "5%"]
-    issues = [{**issue, "id": f"e{n}"} for n in range(5)]
-    scripts = [{**script, "id": f"e{n}"} for n in range(5)]
-    scenario = build_scenario(snapshot, issues, scripts, production_date=date(2026, 9, 23))
-    assert all(len(scene.options) == 2 for scene in scenario.scenes[1:-1])
+
+    assert [option[1] for option in scene.options] == ["55%", "40%"]
 
 
 def test_a_broken_third_label_drops_only_that_line(issue_source):

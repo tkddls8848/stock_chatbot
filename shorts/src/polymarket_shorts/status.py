@@ -27,18 +27,47 @@ def latest_root(settings: Settings) -> Path | None:
     return days[-1] if days else None
 
 
+def _long_status(settings: Settings) -> dict[str, Any] | None:
+    """가장 최근 롱폼의 검수·게시 상태. 영상이 아직 없으면 None."""
+    base = settings.output_dir / "long"
+    days = sorted(p for p in base.iterdir() if p.is_dir() and _DAY.fullmatch(p.name)) if base.is_dir() else []
+    for root in reversed(days):
+        if not (root / REVIEW_FILE).is_file():
+            continue
+        try:
+            target = current_target(root)
+            record = read_json(target / REVIEW_FILE)
+            from .youtube import uploaded_record
+            uploaded = uploaded_record(target, record)
+        except ReviewError as error:
+            return {"date": root.name, "failure": str(error)}
+        video = target / str(record.get("video") or "")
+        return {
+            "date": root.name, "review_status": record.get("status"),
+            "duration_seconds": record.get("duration_seconds"),
+            "video_path": str(video) if video.is_file() else None,
+            "video_bytes": video.stat().st_size if video.is_file() else None,
+            "metadata": record.get("youtube") or {}, "approval": read_json(root / "approval.json"),
+            "uploaded": bool(uploaded.get("video_id")), "url": uploaded.get("url"),
+        }
+    return None
+
+
 def current_status(settings: Settings, *, root: Path | None = None) -> dict[str, Any]:
     from .accuracy import summary
     saved = read_json(settings.output_dir / "state" / "accuracy.json")
     accuracy = ({k: v for k, v in summary(saved["records"]).items() if k != "buckets"}
                 if "records" in saved else None)
     root = root or latest_root(settings)
+    long = _long_status(settings)
     if root is None:
-        return {"state": "empty", "accuracy": accuracy, "output_dir": str(settings.output_dir), "uploaded": False, "url": None}
+        return {"state": "empty", "accuracy": accuracy, "long": long, "output_dir": str(settings.output_dir),
+                "uploaded": False, "url": None}
     selection = read_json(root / "selection.json")
     payload: dict[str, Any] = {
         "state": "ok",
         "accuracy": accuracy,
+        "long": long,
         "date": root.name,
         "root": str(root),
         "selection_status": selection.get("status"),

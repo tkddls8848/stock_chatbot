@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from datetime import date, datetime, timedelta
 import json
 import logging
@@ -15,17 +15,20 @@ from zoneinfo import ZoneInfo
 from .client import GenerationChanged, PolymarketWebClient, PriceHistory, SourceError
 from .config import Settings
 from .core.storage import read_json
-from .corner import build as build_corner
-from .highlights import HighlightError, select_issues, write_issues
+from .corner import add_meanings, build as build_corner
+from .highlights import HighlightError, select_issues, write_deep, write_issues
 from .llm import LLMError
 from .markets import _topic, shortlist, prepare_issue
 from .media import attach_pictures
 from .render import find_font, probe_duration, render_video
+from .render_long import render_long_video
 from .review import operation_lock, write_json, write_review
-from .scenario import Scenario, Scene, build_scenario
+from .scenario import Scenario, Scene, build_long_scenario, build_scenario, teaser_view
+from .speech import week_of_month
 from .timely import related_news
 from .tts import synthesize
-from .watch import refresh_watch
+from .watch import ledger_dir, refresh_watch
+from .weekly import interest_trend, official_schedule
 
 
 logger = logging.getLogger(__name__)
@@ -62,6 +65,22 @@ def _produce_editorial(plan_path: Path, settings: Settings) -> ProductionResult:
     production["source_plan"] = str(plan_path)
     write_json(plan_path.parent / "production.json", production)
     return result
+
+
+def long_dir(settings: Settings) -> Path:
+    """롱폼(주 1회) 산출물의 자리. 안의 날짜 폴더는 숏폼과 같은 검수·승인·업로드 구조다."""
+    return settings.output_dir / "long"
+
+
+def latest_long_url(settings: Settings) -> str:
+    """가장 최근에 게시한 롱폼의 주소. 숏폼 설명이 건다. 없으면 빈 글."""
+    base = long_dir(settings)
+    for folder in sorted(base.iterdir(), reverse=True) if base.is_dir() else []:
+        for path in sorted(folder.rglob("upload.json")):
+            for entry in (read_json(path).get("revisions") or {}).values():
+                if isinstance(entry, dict) and entry.get("video_id"):
+                    return f"https://www.youtube.com/watch?v={entry['video_id']}"
+    return ""
 
 
 def recently_featured(settings: Settings, today: date) -> tuple[set[str], set[str]]:
@@ -111,7 +130,8 @@ def prune_old_days(settings: Settings, today: date) -> list[Path]:
         return []
     cutoff = today - timedelta(days=max(RETENTION_DAYS, settings.repeat_days + 1) - 1)
     removed = []
-    folders = sorted(settings.output_dir.iterdir()) if settings.output_dir.is_dir() else []
+    folders = [folder for base in (settings.output_dir, long_dir(settings)) if base.is_dir()
+               for folder in sorted(base.iterdir())]
     for folder in folders:
         try:
             day = date.fromisoformat(folder.name)
@@ -238,10 +258,7 @@ def _prepare_daily(settings: Settings, today: date, day_dir: Path, audit: dict) 
         if candidates:
             audit["llm_calls"] += 1
             save()
-        # 추적 코너가 서는 날은 새 이슈를 덜 고른다(추적 둘이면 둘, 하나면 셋). 추이선이 그려지는 시간과 장면 사이
-        # 쉼까지 치면 추적 장면 하나가 새 이슈 하나만큼 길어, 추적 둘에 새 이슈 셋을 넣은 시험 영상이 203초였다
-        # (2026-11-10, 목표 150초·쇼츠 한도 180초).
-        maximum = max(1, settings.max_groups - 1 - len(tracked)) if tracked else None
+        maximum = settings.new_issues
         selected = select_issues(candidates, settings, rejected=audit["rejected"], maximum=maximum)
         audit["selected"] = selected
         save()
@@ -269,15 +286,15 @@ def _prepare_daily(settings: Settings, today: date, day_dir: Path, audit: dict) 
             save()
             return None
         planned = len(issues)
-        # 원고 분량을 나눌 때 추적 장면도 하나씩 이슈 몫으로 친다.
-        share = len(tracked)
-        issues, scripts = write(issues, planned + share)
-        if len(issues) < planned:
-            issues, scripts = _backfill(issues, scripts, planned - len(issues), candidates, settings, audit,
-                                        save, gather, write, share)
+        issues, scripts = write(issues, planned)
+        # 원고 검증에서 빠졌거나 선정이 모자라면 남은 후보로 채운다.
+        if len(issues) < settings.new_issues:
+            issues, scripts = _backfill(issues, scripts, settings.new_issues - len(issues), candidates, settings,
+                                        audit, save, gather, write)
+        teaser = teaser_view(tracked)
         scenario = _fit(
             issues, scripts, audit, settings.max_script_chars,
-            lambda kept, written: build_scenario(snapshot, kept, written, production_date=today, tracked=tracked))
+            lambda kept, written: build_scenario(snapshot, kept, written, production_date=today, teaser=teaser))
         scenario, audit["pictures"] = attach_pictures(scenario, day_dir, settings)
         audit.update({"status": "script_ready", "scripts": scripts, "produced_issues": len(issues)})
         save()
@@ -319,8 +336,8 @@ def _corner(settings: Settings, today: date, audit: dict) -> list[dict]:
 
 
 def _backfill(issues: list[dict], scripts: list[dict], missing: int, candidates: list[dict], settings: Settings,
-              audit: dict, save, gather, write, share: int = 0) -> tuple[list[dict], list[dict]]:
-    """원고 검증에서 빠진 수만큼 남은 후보에서 다시 골라 원고를 쓴다(한 번만, 운영자 지시 2026-10-10).
+              audit: dict, save, gather, write) -> tuple[list[dict], list[dict]]:
+    """모자란 수만큼 남은 후보에서 다시 골라 원고를 쓴다(한 번만, 운영자 지시 2026-10-10).
 
     빠진 이슈를 채우지 않아 10/9·10/10 영상이 이슈 하나로 끝났다. 이미 고른·뺀 이슈와 남은 이슈의 분야·주제는
     후보에서 뺀다. 채우기가 실패해도 이미 통과한 이슈로 영상을 만든다.
@@ -343,7 +360,7 @@ def _backfill(issues: list[dict], scripts: list[dict], missing: int, candidates:
         added = gather(extra)
         if not added:
             return issues, scripts
-        added, more = write(added, len(issues) + len(added) + share)
+        added, more = write(added, len(issues) + len(added))
     except GenerationChanged:
         raise
     except (HighlightError, LLMError, SourceError) as exc:
@@ -370,7 +387,8 @@ def produce_revision(
         settings=settings, synthesis_info=synthesis_info,
     )
     video = target / f"nunchi-editorial-{scenario.date}.mp4"
-    duration = render_video(
+    render = render_long_video if scenario.layout == "long" else render_video
+    duration = render(
         scenario, audio_path=audio, scene_words=scene_words, output_path=video,
         work_dir=work, font_path=find_font(),
         blender_bin=settings.blender_bin, ffprobe_bin=settings.ffprobe_bin,
@@ -433,14 +451,117 @@ SITE_URL = "https://nunchi.live"
 CONTACT_LINE = "Business inquiries: tkddls8848@gmail.com"
 
 
-def metadata_for(scenario: Scenario) -> dict[str, Any]:
+def long_video_title(scenario: Scenario) -> str:
+    """"11월 5주 흐름: 연준 1월 금리 결정 · …". 숏폼 제목 형식과 달라 쇼츠 보존 정리에 걸리지 않는다."""
+    topics = [scene.title for scene in scenario.scenes if scene.kind == "watch"]
+    head = f"{week_of_month(date.fromisoformat(scenario.date))} 흐름"
+    return (f"{head}: {' · '.join(topics)}" if topics else head)[:100]
+
+
+def long_metadata_for(scenario: Scenario) -> dict[str, Any]:
+    watched = [scene.title for scene in scenario.scenes if scene.kind == "watch"]
+    themes = [name for scene in scenario.scenes if scene.kind == "interest" for name, _, _ in scene.options]
+    dates = [f"{when} {name}" for scene in scenario.scenes if scene.kind == "schedule"
+             for name, when, _ in scene.options]
+    sources = [line.removeprefix("일정 출처: ") for scene in scenario.scenes if scene.kind == "schedule"
+               for line in scene.evidence if line.startswith("일정 출처: ")]
+    return {
+        "title": long_video_title(scenario),
+        "description": (
+            f"질문별 조건과 전체 컨센서스는 여기서 확인하세요 👉 {SITE_URL}\n{CONTACT_LINE}\n\n"
+            "계속 지켜보는 질문의 일주일, 사람들의 관심 추이, 다음 주 주요 일정을 정리합니다.\n\n"
+            + (f"계속 지켜보는 질문: {', '.join(watched)}\n" if watched else "")
+            + (f"관심이 모인 주제: {', '.join(themes)}\n" if themes else "")
+            + ("다음 주 일정(현지 날짜)\n" + "\n".join(dates) + "\n" if dates else "")
+            + (f"일정 출처: {', '.join(sources)}\n" if sources else "")
+            + f"정보 기준 시각: {info_time(scenario.source_written_at)}\n"
+            "확률은 해외 집단 예측 참여자들의 전망을 모은 값이며, 사실 확정이나 "
+            "투자 조언이 아닙니다.\n\n#집단예측 #컨센서스 #경제전망"
+        ),
+        "tags": ["집단 예측", "컨센서스", "경제 전망", "경제", "지정학"],
+    }
+
+
+def prepare_long(settings: Settings, today: date, target: Path) -> Scenario | None:
+    """롱폼의 재료를 모아 시나리오로 만든다. 수집분이 바뀌면 처음부터 다시 한다."""
+    for attempt in range(GENERATION_RETRIES + 1):
+        try:
+            return _prepare_long(settings, today, target)
+        except GenerationChanged as exc:
+            if attempt == GENERATION_RETRIES:
+                raise
+            logger.warning("수집분 변경, %d초 뒤 다시 시도: %s", GENERATION_RETRY_SECONDS, exc)
+            sleep(GENERATION_RETRY_SECONDS)
+
+
+def _prepare_long(settings: Settings, today: date, target: Path) -> Scenario | None:
+    client = PolymarketWebClient(settings.web_url)
+    snapshot = client.snapshot()
+    audit: dict = {"generation_id": snapshot.generation_id, "llm_calls": 0}
+    # 오늘의 추적 기록은 보통 같은 날 숏폼 제작이 썼다. 없을 때만 여기서 쓴다.
+    if not (ledger_dir(settings) / f"{today.isoformat()}.json").is_file():
+        audit["watch"] = refresh_watch(settings, today, snapshot, client, PriceHistory())
+    audit.setdefault("watch", {})
+    tracked = _corner(settings, today, audit)
+    if tracked:
+        add_meanings(tracked, settings, today, audit)
+        try:
+            audit["llm_calls"] += 1
+            deep, errors = write_deep(tracked, settings)
+        except (HighlightError, LLMError) as exc:
+            deep, errors = {}, [str(exc)]
+        tracked = [{**view, "deep": deep.get(str(view["event_id"]), ())} for view in tracked]
+        if errors:
+            audit["deep_skipped"] = [error[:300] for error in errors]
+    interest = interest_trend(settings, today, count=settings.long_themes)
+    schedule, stale = official_schedule(today, count=settings.long_schedule)
+    if stale:
+        audit["calendar_expired"] = stale
+        logger.warning("일정 자료가 다음 주를 덮지 못합니다(assets/calendar.json 갱신): %s", ", ".join(stale))
+    client.confirm(snapshot.generation_id)
+    audit.update(tracked=len(tracked), interest=interest, schedule=schedule, requests=dict(client.requests))
+    write_json(target / "selection.json", audit)
+    if not (tracked or interest or schedule):
+        return None
+    scenario = build_long_scenario(snapshot.summary, tracked=tracked, interest=interest, schedule=schedule,
+                                   production_date=today)
+    if stale:
+        # 검수 원고에 남겨 운영자가 일정 파일을 갱신하게 한다.
+        intro = scenario.scenes[0]
+        scenario = replace(scenario, scenes=(replace(intro, evidence=(
+            *intro.evidence, f"일정 자료 갱신 필요(assets/calendar.json): {', '.join(stale)}")), *scenario.scenes[1:]))
+    scenario, pictures = attach_pictures(scenario, target, settings)
+    write_json(target / "selection.json", {**audit, "pictures": pictures})
+    return scenario
+
+
+def produce_long(settings: Settings, *, production_date: date | None = None, force: bool = False) -> ProductionResult:
+    """주 1회의 가로 영상을 만든다(운영자 승인 2026-11-30)."""
+    today = production_date or datetime.now(settings.timezone).date()
+    day = today.isoformat()
+    target = long_dir(settings) / day
+    with operation_lock(target, ".workflow.lock"):
+        if (target / "review.json").is_file() and not force:
+            return ProductionResult(status="already_produced", date=day)
+        scenario = prepare_long(settings, today, target)
+        if scenario is None:
+            return ProductionResult(status="no_suitable_issues", date=day)
+        result = produce_revision(scenario, long_metadata_for(scenario), target, settings)
+        # 강제 재제작이 성공하면 예전 수정본이 아닌 새 원본을 검토한다.
+        if (target / "workflow.json").exists():
+            write_json(target / "workflow.json", {"current": "."})
+        return result
+
+
+def metadata_for(scenario: Scenario, long_url: str = "") -> dict[str, Any]:
     labels = [scene.title for scene in scenario.scenes if scene.kind == "consensus"]
     watched = [scene.title for scene in scenario.scenes if scene.kind == "watch"]
     return {
         "title": video_title(scenario.date),
         "description": (
             f"질문별 조건과 전체 컨센서스는 여기서 확인하세요 👉 {SITE_URL}\n{CONTACT_LINE}\n\n"
-            "참여가 활발하고 금융시장과 관련이 깊은 집단 예측 컨센서스 이슈를 골랐습니다.\n\n"
+            + (f"한 주 흐름 전체판 👉 {long_url}\n\n" if long_url else "")
+            + "참여가 활발하고 금융시장과 관련이 깊은 집단 예측 컨센서스 이슈를 골랐습니다.\n\n"
             + (f"계속 지켜보는 질문: {', '.join(watched)}\n" if watched else "")
             + f"오늘 다룬 이슈: {', '.join(labels)}\n"
             f"정보 기준 시각: {info_time(scenario.source_written_at)}\n"
@@ -481,7 +602,7 @@ def _produce_daily(settings: Settings, *, today: date, force: bool) -> Productio
         return ProductionResult(status="no_suitable_issues", date=day)
     video_path = day_dir / f"polymarket-{day}.mp4"
     scenario_path = day_dir / "scenario.json"
-    metadata = metadata_for(scenario)
+    metadata = metadata_for(scenario, latest_long_url(settings))
 
     with tempfile.TemporaryDirectory(prefix=f".{day}-", dir=settings.output_dir) as raw_work:
         work = Path(raw_work)

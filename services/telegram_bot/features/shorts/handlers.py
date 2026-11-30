@@ -3,13 +3,16 @@
 | 명령 | 하는 일 |
 |---|---|
 | `/shorts` | 최근 제작 상태·검수 여부·다음 예약 시각 |
-| `/shorts run` (`run force`) | 지금 제작(하루 한 편 규칙을 넘기려면 force) |
-| `/shorts preview` | 현재 수정본 MP4와 제목·설명·태그 |
+| `/shorts run` (`run force`·`run long`) | 지금 제작(하루 한 편 규칙을 넘기려면 force, `long`은 주간 롱폼만) |
+| `/shorts preview` (`preview long`) | 현재 수정본 MP4와 제목·설명·태그(`long`은 롱폼) |
 | `/shorts edit [검토번호] <자연어>` | 자료·내용 수정 → 재렌더 → 새 원고 검토 |
 | `/shorts review` · `/shorts hold [검토번호]` | 원고 보기 · 자동 승인 보류 |
 | `/shorts done` | 현재 수정본을 검수 완료로 기록하고 업로드 |
 | `/shorts upload` | 검수 완료본 업로드 재시도 |
 | `/shorts track` (`pin 번호` · `auto`) | 계속 지켜보는 질문과 후보 순위 · 직접 고정 · 자동 선정으로 |
+
+숏폼은 매일, 롱폼(한 주 흐름)은 일요일에 숏폼 뒤에 만든다. 검토 번호가 따로이고(`-ko-`·`-long-`), 번호 없이 부르는
+`done`·`hold`·`edit`·`upload`는 숏폼이 대상이다.
 
 제작·수정은 수 분이 걸려 접수 안내 뒤 백그라운드로 돌고 끝나면 알린다. 잠금 하나로
 줄을 세운다 — 제작과 수정이 겹치면 같은 산출물 폴더를 서로 덮는다(예약 제작과의
@@ -44,8 +47,8 @@ from services.telegram_bot.features.shorts.review import (
 
 logger = logging.getLogger(__name__)
 
-USAGE = "/shorts · /shorts run [force] · /shorts review · /shorts preview · /shorts edit [검토번호] 수정할 내용 · /shorts hold [검토번호] · /shorts done [검토번호] · /shorts upload · /shorts track [pin 번호|auto]"
-_TOKEN = re.compile(r"^\d{4}-\d{2}-\d{2}-ko-[0-9a-f]{32}$")
+USAGE = "/shorts · /shorts run [long] [force] · /shorts review · /shorts preview [long] · /shorts edit [검토번호] 수정할 내용 · /shorts hold [검토번호] · /shorts done [검토번호] · /shorts upload · /shorts track [pin 번호|auto]"
+_TOKEN = re.compile(r"^\d{4}-\d{2}-\d{2}-(?:ko|long)-[0-9a-f]{32}$")
 _REVIEW = {"pending": "검수 대기", "reviewed": "검수 완료", "superseded": "새 수정본으로 대체됨"}
 _SELECTION = {"no_suitable_issues": "적합한 이슈 없음", "failed": "제작 실패", "script_ready": "원고 준비됨"}
 
@@ -94,9 +97,17 @@ def status_text(status: dict[str, Any], *, busy: bool) -> str:
             lines.append("자동 승인 예정: " + html.escape(str(approval["deadline"])))
         elif approval.get("state") == "pending":
             lines.append("원고 전달 완료 후 1시간 뒤 자동 승인")
-    lines.append(f"다음 예약 제작: {next_schedule_text()} (한국 시간)")
     if status.get("uploaded"):
         lines.append("YouTube 업로드 완료: " + html.escape(str(status.get("url") or "")))
+    long = status.get("long") or {}
+    if long:
+        state = ("업로드 완료 " + str(long.get("url") or "") if long.get("uploaded")
+                 else long.get("failure") or _REVIEW.get(long.get("review_status"), long.get("review_status") or "-"))
+        lines.append(f"롱폼 {html.escape(str(long.get('date') or '-'))}: {html.escape(str(state))}")
+        approval = long.get("approval") or {}
+        if approval.get("deadline") and not long.get("uploaded"):
+            lines.append("롱폼 자동 승인 예정: " + html.escape(str(approval["deadline"])))
+    lines.append(f"다음 예약 제작: {next_schedule_text()} (한국 시간)")
     if busy:
         lines.append("⏳ 지금 제작·수정 작업이 돌고 있습니다.")
     return "\n".join(lines)
@@ -268,11 +279,15 @@ async def cmd_shorts(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
             await message.reply_text(status_text(status, busy=_lock(context).locked()),
                                      parse_mode="HTML", reply_markup=shorts_keyboard())
         elif command == "run":
-            force = len(args) > 1 and args[1].lower() == "force"
-            await _background(message, context, "쇼츠 제작", ["--force"] if force else [],
-                              SHORTS_RUN_TIMEOUT_SECONDS, preview=True)
+            options = {value.lower() for value in args[1:]}
+            long = "long" in options
+            await _background(message, context, "롱폼 제작" if long else "쇼츠 제작",
+                              (["--long"] if long else []) + (["--force"] if "force" in options else []),
+                              SHORTS_RUN_TIMEOUT_SECONDS, preview=not long)
         elif command == "preview":
             status = await runner.call(["--status"], timeout=SHORTS_STATUS_TIMEOUT_SECONDS)
+            if len(args) > 1 and args[1].lower() == "long":
+                status = status.get("long") or {}
             await _send_preview(message, status)
         elif command == "edit_prompt":
             await _edit_prompt(message, context)

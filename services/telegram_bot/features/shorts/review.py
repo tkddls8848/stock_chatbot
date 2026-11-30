@@ -49,8 +49,9 @@ async def send_scenario(send, item: dict) -> None:
         timing = f"자동 승인 예정: {item.get('deadline') or '-'}"
     else:
         timing = "원고가 모두 전달된 뒤 1시간 동안 수정·보류 요청이 없으면 자동 승인하여 업로드합니다."
+    kind = "롱폼" if "-long-" in token else "쇼츠"
     text = (
-        f"🎬 쇼츠 원고 검토 · {item.get('date', '')}\n"
+        f"🎬 {kind} 원고 검토 · {item.get('date', '')}\n"
         f"검토 번호: {token}\n{timing}\n\n{item.get('script') or '원고 없음'}\n\n"
         f"자료·내용 수정: /shorts edit {token} 수정할 내용\n"
         f"보류: /shorts hold {token}"
@@ -65,7 +66,7 @@ async def send_scenario(send, item: dict) -> None:
 def failure_text(item: dict) -> str:
     """예약 제작이 하루 시도를 다 쓰고 포기한 날. 쇼츠 CLI `--review-pending`의 `failures` 한 줄."""
     return (f"⚠️ 예약 제작 실패 · {item.get('date', '')}\n"
-            f"{item.get('attempts', 2)}번 시도했지만 쇼츠를 만들지 못해 오늘 쇼츠가 올라가지 않습니다.\n"
+            f"{item.get('attempts', 2)}번 시도했지만 영상을 만들지 못했습니다(성공한 쪽은 검토 원고가 따로 옵니다).\n"
             f"마지막 오류: {str(item.get('error') or '로그를 확인하세요')[:300]}\n"
             "/shorts run 으로 다시 만들 수 있습니다.")
 
