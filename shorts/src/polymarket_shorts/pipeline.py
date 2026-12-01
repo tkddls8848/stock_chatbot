@@ -7,11 +7,13 @@ import logging
 import re
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 from time import sleep
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .analysis import build_analysis
 from .client import GenerationChanged, PolymarketWebClient, PriceHistory, SourceError
 from .config import Settings
 from .core.storage import read_json
@@ -398,6 +400,8 @@ def produce_revision(
         target, scenario=scenario, metadata=metadata, video=video,
         duration=duration, timezone=settings.timezone,
     )
+    if scenario.layout == "long":
+        _write_preview(video, target / "preview.mp4", settings)
     write_json(target / "scenario.json", scenario.to_dict())
     write_json(target / "production.json", {
         "title": metadata["title"], "generation_id": scenario.generation_id,
@@ -409,6 +413,21 @@ def produce_revision(
         status="pending_review", date=scenario.date,
         video_path=str(video), review_path=str(script),
     )
+
+
+def _write_preview(video: Path, preview: Path, settings: Settings) -> None:
+    """텔레그램에서 볼 저화질 사본. 롱폼 원본은 텔레그램 상한(50MB)을 넘고, 직접 승인하려면 볼 수 있어야 한다.
+
+    실패해도 제작을 멈추지 않는다 — 미리보기가 없으면 봇이 서버 경로를 알린다.
+    """
+    command = [settings.ffmpeg_bin, "-v", "error", "-y", "-i", str(video), "-vf", "scale=854:480",
+               "-c:v", "libx264", "-preset", "veryfast", "-b:v", "170k", "-c:a", "aac", "-b:a", "48k",
+               "-movflags", "+faststart", str(preview)]
+    try:
+        subprocess.run(command, check=True, capture_output=True)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        preview.unlink(missing_ok=True)
+        logger.warning("미리보기 영상을 만들지 못했습니다: %s", exc)
 
 
 @dataclass(frozen=True)
@@ -469,7 +488,8 @@ def long_metadata_for(scenario: Scenario) -> dict[str, Any]:
         "title": long_video_title(scenario),
         "description": (
             f"질문별 조건과 전체 컨센서스는 여기서 확인하세요 👉 {SITE_URL}\n{CONTACT_LINE}\n\n"
-            "계속 지켜보는 질문의 일주일, 사람들의 관심 추이, 다음 주 주요 일정을 정리합니다.\n\n"
+            "한 주의 시장 분석, 계속 지켜보는 질문의 일주일, 사람들의 관심 추이, 다음 주 주요 일정을 정리합니다.\n"
+            "시장 해설은 뉴스 제목을 바탕으로 한 정리이며 특정 자산의 매매를 권하지 않습니다.\n\n"
             + (f"계속 지켜보는 질문: {', '.join(watched)}\n" if watched else "")
             + (f"관심이 모인 주제: {', '.join(themes)}\n" if themes else "")
             + ("다음 주 일정(현지 날짜)\n" + "\n".join(dates) + "\n" if dates else "")
@@ -480,6 +500,30 @@ def long_metadata_for(scenario: Scenario) -> dict[str, Any]:
         ),
         "tags": ["집단 예측", "컨센서스", "경제 전망", "경제", "지정학"],
     }
+
+
+# 상한을 넘으면 이 순서로 뺀다. 미국·한국 시장과 핵심 흐름의 앞 두 토막(무슨 일·확률 반응)은 남긴다.
+_LONG_DROP_ORDER = ("EU", "JP", "CN", "watch", "scenarios")
+
+
+def _fit_long(analysis: dict, limit: int, build) -> tuple[Scenario, list[str]]:
+    """롱폼 원고를 상한(`Settings.long_max_chars`, 음성 크레딧) 안에 맞춘다. 문장을 자르지 않고 토막째 뺀다."""
+    kept = {**analysis, "markets": list(analysis.get("markets") or []),
+            "theme": dict(analysis["theme"]) if analysis.get("theme") else None}
+    scenario = build(kept)
+    dropped: list[str] = []
+    for key in _LONG_DROP_ORDER:
+        if sum(len(scene.narration) for scene in scenario.scenes) <= limit:
+            break
+        if any(item["market"] == key for item in kept["markets"]):
+            kept["markets"] = [item for item in kept["markets"] if item["market"] != key]
+        elif kept["theme"] and kept["theme"].get(key):
+            kept["theme"][key] = []
+        else:
+            continue
+        dropped.append(key)
+        scenario = build(kept)
+    return scenario, dropped
 
 
 def prepare_long(settings: Settings, today: date, target: Path) -> Scenario | None:
@@ -519,12 +563,20 @@ def _prepare_long(settings: Settings, today: date, target: Path) -> Scenario | N
         audit["calendar_expired"] = stale
         logger.warning("일정 자료가 다음 주를 덮지 못합니다(assets/calendar.json 갱신): %s", ", ".join(stale))
     client.confirm(snapshot.generation_id)
+    analysis, audit["analysis"] = build_analysis(settings, today, client, interest)
     audit.update(tracked=len(tracked), interest=interest, schedule=schedule, requests=dict(client.requests))
     write_json(target / "selection.json", audit)
-    if not (tracked or interest or schedule):
+    if not (tracked or interest or schedule or analysis["markets"]):
         return None
-    scenario = build_long_scenario(snapshot.summary, tracked=tracked, interest=interest, schedule=schedule,
-                                   production_date=today)
+    scenario, dropped = _fit_long(
+        analysis, settings.long_max_chars,
+        lambda kept: build_long_scenario(snapshot.summary, tracked=tracked, interest=interest, schedule=schedule,
+                                         production_date=today, analysis=kept))
+    audit["trimmed"] = dropped
+    audit["chars"] = sum(len(scene.narration) for scene in scenario.scenes)
+    if dropped:
+        logger.warning("롱폼이 %d자 상한을 넘어 뺀 토막: %s", settings.long_max_chars, ", ".join(dropped))
+    write_json(target / "selection.json", audit)
     if stale:
         # 검수 원고에 남겨 운영자가 일정 파일을 갱신하게 한다.
         intro = scenario.scenes[0]

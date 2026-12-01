@@ -646,9 +646,9 @@ SHORTS_WORKDIR = BASE_DIR
 # (test_shorts_panel.py가 대조한다). 표시용이며 실행은 timer가 한다.
 SHORTS_SCHEDULE_HOUR = 20
 SHORTS_STATUS_TIMEOUT_SECONDS = 60
-# 제작은 이슈 선별·TTS·렌더까지 유닛의 TimeoutStartSec(90분)과 같게 둔다.
-SHORTS_RUN_TIMEOUT_SECONDS = 90 * 60
-# 롱폼(6분 안팎) 재렌더는 3분 영상에 9분 가까이 걸린 실측(2026-11-30)의 두 배를 잡는다.
-SHORTS_EDIT_TIMEOUT_SECONDS = 40 * 60
+# 제작은 이슈 선별·TTS·렌더까지 유닛의 TimeoutStartSec(150분)과 같게 둔다.
+SHORTS_RUN_TIMEOUT_SECONDS = 150 * 60
+# 롱폼(15분 안팎) 재렌더는 3분 영상에 9분 가까이 걸린 실측(2026-11-30)으로 약 45분이다.
+SHORTS_EDIT_TIMEOUT_SECONDS = 90 * 60
 # 텔레그램 봇 API의 파일 업로드 상한. 넘으면 경로만 알린다.
 SHORTS_TELEGRAM_VIDEO_MAX_BYTES = 50 * 1024 * 1024

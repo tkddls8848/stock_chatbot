@@ -195,6 +195,73 @@ def _schedule_screen(image, scene: Scene, font_path: Path, *, shown: int) -> Non
         _ink_text(draw, (LEFT + 320, y, RIGHT - 30, y + round(height) - 16), line, font, _COLORS["ink"], center_x=False)
 
 
+_UP, _DOWN = "#FF5C6C", "#4CC9FF"   # 국내 관례: 오름 빨강, 내림 파랑
+
+
+def _price_table(draw, rows, font_path: Path, box, *, row_height: int) -> None:
+    left, top, right, _ = box
+    bold = _bold(font_path)
+    for position, (name, value, direction) in enumerate(rows):
+        y = top + position * row_height
+        draw.rounded_rectangle((left, y, right, y + row_height - 12), radius=18,
+                               fill=(*_rgb(_COLORS["panel"]), 238), outline=_COLORS["line"], width=2)
+        _ink_text(draw, (left + 28, y, right, y + row_height - 12), name, _font(bold, 38), _COLORS["ink"],
+                  center_x=False)
+        font = _font(bold, 38)
+        color = _UP if direction > 0 else _DOWN if direction < 0 else _COLORS["muted"]
+        _ink_text(draw, (right - 28 - draw.textlength(value, font=font), y, right - 28, y + row_height - 12), value,
+                  font, color, center_x=False)
+
+
+def _analysis_screen(image, scene: Scene, font_path: Path, accent: str) -> None:
+    """분석 장면: 왼쪽 위 제목, 핵심 세 줄, 오른쪽에 가격 표. 감성 점수가 있으면 아래에 일별 막대를 둔다."""
+    draw = ImageDraw.Draw(image)
+    bold = _bold(font_path)
+    tag_font = _font(bold, 36)
+    width = draw.textlength(scene.kicker, font=tag_font) + 48
+    draw.rounded_rectangle((LEFT, 124, LEFT + width, 188), radius=14, fill=accent)
+    _ink_text(draw, (LEFT, 124, LEFT + width, 188), scene.kicker, tag_font, _COLORS["on_accent"], stroke=1)
+    text_right = 1120 if scene.options else RIGHT
+    # 두 줄 제목이 아래 핵심 줄(408부터)에 닿지 않는 크기다.
+    font, lines = _fit(draw, scene.title, bold, text_right - LEFT, range(68, 40, -4), 2)
+    y = 214
+    for line in lines:
+        draw.text((LEFT, y), line, font=font, fill=_COLORS["ink"], stroke_width=1, stroke_fill=_COLORS["ink"])
+        y += round(font.size * 1.28)
+    y = 408
+    for number, point in enumerate(scene.bullets, start=1):
+        draw.rounded_rectangle((LEFT, y, text_right, y + 92), radius=22, fill=(*_rgb(_COLORS["panel"]), 238),
+                               outline=_COLORS["line"], width=2)
+        draw.text((LEFT + 30, y + 20), f"{number}", font=_font(bold, 40), fill=accent)
+        point_font, (point_line,) = _fit(draw, point, bold, text_right - LEFT - 120, range(42, 22, -2), 1)
+        _ink_text(draw, (LEFT + 90, y, text_right - 24, y + 92), point_line, point_font, _COLORS["ink"],
+                  center_x=False)
+        y += 106
+    if scene.options:
+        _price_table(draw, scene.options[:5], font_path, (1180, 214, RIGHT, 860), row_height=92)
+    if scene.trend:
+        top, bottom = 734, 802
+        draw.text((LEFT, top - 4), "뉴스 분위기", font=_font(font_path, 26), fill=_COLORS["muted"])
+        middle = (top + bottom) // 2 + 6
+        step = min(110, (text_right - LEFT - 200) // max(1, len(scene.trend)))
+        for position, (day, score) in enumerate(scene.trend[-8:]):
+            x = LEFT + 200 + position * step
+            height = round(min(1.0, abs(score) * 2) * 36)
+            color = _UP if score > 0 else _DOWN
+            draw.rectangle((x, middle - height if score > 0 else middle, x + 44,
+                            middle if score > 0 else middle + height), fill=color)
+            draw.text((x, bottom + 2), f"{day[5:7]}.{day[8:10]}", font=_font(font_path, 20), fill=_COLORS["muted"])
+
+
+def _prices_screen(image, scene: Scene, font_path: Path) -> None:
+    draw = ImageDraw.Draw(image)
+    _heading(draw, scene.title, font_path)
+    half = (len(scene.options) + 1) // 2
+    middle = (LEFT + RIGHT) // 2
+    _price_table(draw, scene.options[:half], font_path, (LEFT, LIST_TOP, middle - 20, LIST_BOTTOM), row_height=120)
+    _price_table(draw, scene.options[half:], font_path, (middle + 20, LIST_TOP, RIGHT, LIST_BOTTOM), row_height=120)
+
+
 def _heading(draw, title: str, font_path: Path) -> None:
     draw.text((LEFT, 132), title, font=_font(_bold(font_path), 70), fill=_COLORS["ink"], stroke_width=1,
               stroke_fill=_COLORS["ink"])
@@ -219,6 +286,12 @@ def render_long_frame(
         note_y = HEIGHT - 120
         _headline(image, ((_CHROME["close_top"], "ink"), (_CHROME["site"], "accent"),
                           (_CHROME["close_note"], "plain")), font_path)
+    elif scene.kind == "prices":
+        note = "자료: 한국은행 ECOS · 미 재무부 · 투자 조언 아님"
+        _prices_screen(image, scene, font_path)
+    elif scene.kind in {"market", "theme"}:
+        note = "시장상황 보고서(뉴스 제목 기반)를 정리한 해설 · 투자 조언 아님"
+        _analysis_screen(image, scene, font_path, _COLORS["brand"])
     elif scene.kind == "interest":
         note = "막대는 한 주 동안 늘어난 참여 규모 · 집단 예측 컨센서스 · 투자 조언 아님"
         _interest_screen(image, scene, font_path, shown=visible)

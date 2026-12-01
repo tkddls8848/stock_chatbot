@@ -152,7 +152,7 @@ def main() -> None:
                 settings, production_date=date.fromisoformat(args.date) if args.date else None, force=args.force)
         elif args.scheduled:
             from .attempts import run
-            payload = run(settings, lambda: _produce_today(settings))
+            payload = run(settings, lambda: _scheduled_today(settings))
         elif args.plan:
             from .pipeline import produce_editorial
             payload = asdict(produce_editorial(args.plan.resolve(), settings))
@@ -184,41 +184,51 @@ def _produce_long(settings: Settings, *, production_date: date | None = None, fo
     return result
 
 
-def _produce_today(settings: Settings, *, production_date: date | None = None, force: bool = False) -> dict:
-    """숏폼을 만들고, 롱폼 요일(`Settings.long_weekday`)이면 이어서 롱폼도 만든다.
+def _scheduled_today(settings: Settings) -> dict:
+    """예약 제작(운영자 지시 2026-12-01): 월~금 숏폼, 토요일 롱폼, 일요일은 영상 없이 추적 기록만 남긴다.
 
-    숏폼이 실패해도 롱폼은 만든다. 실패는 끝에 다시 올려 예약 시도 횟수에 남긴다 — 다시 시도할 때 성공한 쪽은
-    `already_produced`로 지나간다.
+    직접 실행(`/shorts run`, CLI)은 이 요일 규칙을 따르지 않는다.
     """
-    from .pipeline import produce_daily, prune_old_days
+    day = datetime.now(settings.timezone).date()
+    if day.weekday() == settings.long_weekday:
+        return _with_upkeep(settings, lambda: _produce_long(settings, production_date=day))
+    if day.weekday() == settings.off_weekday:
+        def record() -> dict:
+            from .client import PolymarketWebClient, PriceHistory
+            from .watch import refresh_watch
+            client = PolymarketWebClient(settings.web_url)
+            refresh_watch(settings, day, client.snapshot(), client, PriceHistory())
+            return {"status": "day_off", "date": day.isoformat()}
+        return _with_upkeep(settings, record)
+    return _produce_today(settings)
+
+
+def _with_upkeep(settings: Settings, produce) -> dict:
+    """제작 앞의 오래된 폴더 정리와 뒤의 컨센서스 정산."""
+    from .pipeline import prune_old_days
 
     # 새로 렌더하기 전에 보관 기간이 지난 제작일 폴더부터 비워 디스크 여유를 만든다.
     prune_old_days(settings, datetime.now(settings.timezone).date())
-    day = production_date or datetime.now(settings.timezone).date()
-    payload: dict = {}
-    failure: Exception | None = None
     try:
-        try:
-            payload = asdict(produce_daily(settings, production_date=production_date, force=force))
-            payload["approval"] = _queue_review(payload, settings.output_dir / payload["date"], settings)
-        except Exception as exc:
-            logging.getLogger(__name__).exception("숏폼 제작 실패")
-            failure = exc
-        if day.weekday() == settings.long_weekday:
-            try:
-                payload["long"] = _produce_long(settings, production_date=day, force=force)
-            except Exception as exc:
-                logging.getLogger(__name__).exception("롱폼 제작 실패")
-                failure = failure or RuntimeError(f"롱폼 제작 실패: {exc}")
-        if failure:
-            raise failure
-        return payload
+        return produce()
     finally:
         try:
             from .accuracy import update
             update(settings)
         except Exception:
             logging.getLogger(__name__).warning("컨센서스 결과 정산 실패: 다음 실행에서 다시 확인합니다")
+
+
+def _produce_today(settings: Settings, *, production_date: date | None = None, force: bool = False) -> dict:
+    """숏폼 한 편을 만들어 검토 큐에 넣는다."""
+    from .pipeline import produce_daily
+
+    def produce() -> dict:
+        payload = asdict(produce_daily(settings, production_date=production_date, force=force))
+        payload["approval"] = _queue_review(payload, settings.output_dir / payload["date"], settings)
+        return payload
+
+    return _with_upkeep(settings, produce)
 
 
 def _queue_review(payload: dict, root: Path, settings: Settings) -> dict | None:

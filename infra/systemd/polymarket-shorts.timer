@@ -1,5 +1,6 @@
 [Unit]
-Description=Produce one Polymarket Short every day
+# 매일 돈다. 요일은 쇼츠가 가른다: 월~금 숏폼, 토요일 롱폼, 일요일은 영상 없이 추적 기록만(cli._scheduled_today).
+Description=Produce the day's Polymarket video
 
 [Timer]
 OnCalendar=*-*-* 20:00:00 Asia/Seoul

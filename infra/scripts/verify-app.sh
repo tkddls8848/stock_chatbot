@@ -212,8 +212,8 @@ if fresh("watch_news.json", watch_news, "generated_at", 3):
 
 fresh("research_inputs.json", load(PUBLIC_DIR / "research_inputs.json"), "generated_at", 9)
 
-# 쇼츠는 하루 한 편(20시 제작 → 검수 → 게시)이라 이틀이 넘으면 하루를 건너뛴 것이다.
-fresh("오늘의 영상(shorts/ko.json)", load(PUBLIC_DIR / "shorts" / "ko.json"), "uploaded_at", 48)
+# 숏폼은 월~금 20시(토요일은 롱폼, 일요일 없음)라 가장 긴 간격은 금요일 밤 → 월요일 밤의 72시간이다.
+fresh("오늘의 영상(shorts/ko.json)", load(PUBLIC_DIR / "shorts" / "ko.json"), "uploaded_at", 76)
 PY
 ); then
     while IFS=' ' read -r state label; do

@@ -193,7 +193,7 @@ def test_watch_words_pick_particles_by_sound():
     assert speech._with_direction("25bp 인상") == "25bp 인상으로" and speech._with_direction("4.5%") == "4.5%로"
     assert speech._with_direction("상위 3") == "상위 3으로" and speech._with_direction("상위 7") == "상위 7로"
     assert speech.week_of_month(date(2026, 11, 29)) == "11월 5주" and speech.week_of_month(date(2026, 12, 6)) == "12월 1주"
-    assert speech.long_opening_line(0, TODAY).startswith("11월 2주 집단 예측 컨센서스, 한 주 흐름입니다. 사람들의 관심 추이")
+    assert speech.long_opening_line(0, TODAY).startswith("11월 2주 집단 예측 컨센서스, 한 주 흐름입니다. 시장 분석과 사람들의 관심 추이")
 
 
 def _view(**changes):
@@ -228,7 +228,7 @@ def test_the_short_teases_only_a_topic_that_moved(issue_source):
     # 한 줄이다. 언제보다 얼마 움직였다는 말은 읽지 않는다(운영자 지시 2026-11-13).
     assert teaser.narration == ("계속 지켜보는 질문도 하나 짚어 보겠습니다. 연준 1월 금리 결정. "
                                 "컨센서스 참여자의 71.5%는 연준이 1월에 금리를 동결할 것을 기대하고 있습니다. "
-                                "자세한 흐름은 일요일 전체판에서 다룹니다.")
+                                "자세한 흐름은 토요일 전체판에서 다룹니다.")
     assert teaser.trend and teaser.options == (("동결", "71.5%", .715),)
     description = metadata_for(scenario, "https://www.youtube.com/watch?v=abc")["description"]
     assert "한 주 흐름 전체판 👉 https://www.youtube.com/watch?v=abc" in description

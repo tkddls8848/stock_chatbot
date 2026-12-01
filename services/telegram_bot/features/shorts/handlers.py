@@ -11,7 +11,7 @@
 | `/shorts upload` | 검수 완료본 업로드 재시도 |
 | `/shorts track` (`pin 번호` · `auto`) | 계속 지켜보는 질문과 후보 순위 · 직접 고정 · 자동 선정으로 |
 
-숏폼은 매일, 롱폼(한 주 흐름)은 일요일에 숏폼 뒤에 만든다. 검토 번호가 따로이고(`-ko-`·`-long-`), 번호 없이 부르는
+예약 제작은 월~금 숏폼, 토요일 롱폼(한 주 흐름)이고 일요일은 영상이 없다. 검토 번호가 따로이고(`-ko-`·`-long-`), 번호 없이 부르는
 `done`·`hold`·`edit`·`upload`는 숏폼이 대상이다.
 
 제작·수정은 수 분이 걸려 접수 안내 뒤 백그라운드로 돌고 끝나면 알린다. 잠금 하나로
@@ -54,11 +54,14 @@ _SELECTION = {"no_suitable_issues": "적합한 이슈 없음", "failed": "제작
 
 
 def next_schedule_text(moment=None) -> str:
+    """다음 영상의 예약 시각. 월~금은 숏폼, 토요일은 롱폼이고 일요일은 영상이 없다(쇼츠 CLI와 같은 규칙)."""
     moment = moment or now()
     scheduled = moment.replace(hour=SHORTS_SCHEDULE_HOUR, minute=0, second=0, microsecond=0)
     if scheduled <= moment:
         scheduled += timedelta(days=1)
-    return scheduled.strftime("%m-%d %H:%M")
+    if scheduled.weekday() == 6:
+        scheduled += timedelta(days=1)
+    return scheduled.strftime("%m-%d %H:%M") + (" 롱폼" if scheduled.weekday() == 5 else "")
 
 
 def status_text(status: dict[str, Any], *, busy: bool) -> str:

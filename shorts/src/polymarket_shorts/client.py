@@ -165,6 +165,13 @@ class PolymarketWebClient:
             logger.warning("수집 시장 뉴스 읽기 미완료(%d건까지): %s", len(result), exc)
         return result
 
+    def report_page(self, page: int) -> dict[str, Any]:
+        """공개 웹 뉴스 검색에서 시장상황 보고서가 걸리는 한 쪽(롱폼 분석)."""
+        return self._get("api/search?" + urlencode({"q": "시장상황 보고서", "days": 8, "page": page}))
+
+    def market_sentiment(self) -> dict[str, Any]:
+        return self._get("api/market")
+
     def news(self, title: str, *, reference: str) -> list[dict[str, str]]:
         """RSS 제목만 확인한다. 본문을 읽었다고 주장하지 않는다."""
         if self.requests["news"] >= MAX_DETAILS:

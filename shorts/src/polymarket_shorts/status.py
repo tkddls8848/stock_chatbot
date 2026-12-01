@@ -42,6 +42,9 @@ def _long_status(settings: Settings) -> dict[str, Any] | None:
         except ReviewError as error:
             return {"date": root.name, "failure": str(error)}
         video = target / str(record.get("video") or "")
+        # 텔레그램 미리보기는 저화질 사본을 보낸다.
+        if (target / "preview.mp4").is_file():
+            video = target / "preview.mp4"
         return {
             "date": root.name, "review_status": record.get("status"),
             "duration_seconds": record.get("duration_seconds"),

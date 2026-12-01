@@ -69,8 +69,13 @@ class Settings:
     max_script_chars: int = 1100
     # 숏폼(매일)의 새 이슈 수. 이슈마다 해설 한 문장·선택지 둘만 읽어 약 220자다(운영자 승인 2026-11-30).
     new_issues: int = 3
-    # 롱폼(주 1회)을 만드는 요일(월=0, 일=6)과 담는 양: 관심 추이의 주제 수, 다음 주 일정 수.
-    long_weekday: int = 6
+    # 예약 제작의 요일(운영자 지시 2026-12-01): 숏폼은 월~금, 토요일은 롱폼, 일요일은 영상 없이 추적 기록만 남긴다.
+    long_weekday: int = 5
+    off_weekday: int = 6
+    # 롱폼 원고 상한(자). ElevenLabs 월 85,312자(Starter, 2026-12-01 조회) 안에 들게 잡았다. 과금은 발음용 원고라 원고의
+    # 약 1.05배다 — 평일 숏폼 23편 × 1,170자 + 토요일 5편 × 7,900자 ≈ 66,400자이고 남는 몫은 수정·재제작에 쓴다.
+    long_max_chars: int = 7500
+    # 롱폼(주 1회)에 담는 양: 관심 추이의 주제 수, 다음 주 일정 수.
     long_themes: int = 5
     long_schedule: int = 6
     tts_voice: str = "ko-KR-SunHiNeural"
@@ -104,6 +109,8 @@ class Settings:
     repeat_days: int = 7
     # 웹 로그인과 같은 Google OAuth 클라이언트(웹 애플리케이션)다. YouTube 업로드 권한은 클라이언트가 아니라
     # 승인 때 요청하는 범위로 받는다 — 프로젝트에 YouTube Data API v3만 켜져 있으면 된다.
+    # 롱폼의 국내 지수·환율·금리(한국은행 ECOS). 웹과 같은 루트 `.env`의 `ECOS_API_KEY`다.
+    ecos_api_key: str = field(default="", repr=False)
     google_client_id: str = field(default="", repr=False)
     google_client_secret: str = field(default="", repr=False)
     youtube_refresh_token: str = field(default="", repr=False)
@@ -137,6 +144,7 @@ class Settings:
             editor_account_id=os.getenv("CLOUDFLARE_ACCOUNT_ID", "").strip(),
             editor_api_token=os.getenv("CLOUDFLARE_WORKER_AI_API_TOKEN", "").strip(),
             elevenlabs_api_key=os.getenv("ELEVENLABS_API_KEY", "").strip(),
+            ecos_api_key=os.getenv("ECOS_API_KEY", "").strip(),
             google_client_id=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
             google_client_secret=os.getenv("GOOGLE_CLIENT_SECRET", "").strip(),
             youtube_refresh_token=os.getenv("SHORTS_YOUTUBE_REFRESH_TOKEN", "").strip(),

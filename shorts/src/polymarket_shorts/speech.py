@@ -218,7 +218,7 @@ def long_opening_line(tracked: int, as_of) -> str:
     """롱폼 도입."""
     watched = "계속 지켜보는 질문의 일주일, " if tracked else ""
     return (f"{week_of_month(as_of)} 집단 예측 컨센서스, 한 주 흐름입니다. "
-            f"{watched}사람들의 관심 추이, 다음 주 주요 일정을 차례로 정리하겠습니다.")
+            f"시장 분석과 {watched}사람들의 관심 추이, 다음 주 주요 일정을 차례로 정리하겠습니다.")
 
 
 def spoken_day(text: str) -> str:

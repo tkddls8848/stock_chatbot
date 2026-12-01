@@ -124,6 +124,9 @@ def test_next_schedule_rolls_to_tomorrow_after_the_slot():
     after = datetime(2026, 9, 24, 20, 30, tzinfo=JST)
     assert handlers.next_schedule_text(before) == "09-24 20:00"
     assert handlers.next_schedule_text(after) == "09-25 20:00"
+    # 9/25(금) 밤 다음은 토요일 롱폼이고, 일요일은 영상이 없다.
+    assert handlers.next_schedule_text(datetime(2026, 9, 25, 20, 30, tzinfo=JST)) == "09-26 20:00 롱폼"
+    assert handlers.next_schedule_text(datetime(2026, 9, 26, 20, 30, tzinfo=JST)) == "09-28 20:00"
 
 
 def test_schedule_hour_matches_the_systemd_timer():

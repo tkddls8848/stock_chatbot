@@ -76,6 +76,54 @@ class Word:
     text: str
 
 
+# ElevenLabs는 한 번에 받는 글자 수가 정해져 있고(숫자를 읽는 말로 풀면 원고보다 길어진다) 응답 제한 시간도 있다.
+# 숏폼은 한 번에 합성하고, 긴 롱폼만 장면 경계에서 나눠 합성해 이어 붙인다.
+ELEVEN_CHUNK_CHARS = 3500
+
+
+def _chunks(narrations: Sequence[str]) -> list[list[str]]:
+    chunks: list[list[str]] = []
+    size = 0
+    for text in narrations:
+        if not chunks or size + len(text) > ELEVEN_CHUNK_CHARS:
+            chunks.append([])
+            size = 0
+        chunks[-1].append(text)
+        size += len(text)
+    return chunks
+
+
+def _eleven(narrations: Sequence[str], audio_path: Path, ffmpeg_bin: str, options: dict):
+    """(음성, [(시작, 끝, 단어)]). 묶음이 여럿이면 앞 묶음 길이만큼 시각을 밀고 MP3를 이어 붙인다."""
+    chunks = _chunks(narrations)
+    if len(chunks) == 1:
+        return elevenlabs_tts.generate(spoken_text("\n".join(narrations)), **options)
+    words: list[tuple[float, float, str]] = []
+    offset = 0.0
+    with tempfile.TemporaryDirectory(prefix=".tts-chunks-", dir=audio_path.parent) as work:
+        parts = []
+        for number, chunk in enumerate(chunks):
+            audio, aligned = elevenlabs_tts.generate(spoken_text("\n".join(chunk)), **options)
+            part = Path(work) / f"{number:02d}.mp3"
+            part.write_bytes(audio)
+            parts.append(part)
+            words.extend((start + offset, end + offset, text) for start, end, text in aligned)
+            offset += _decoded_seconds(part, ffmpeg_bin)
+        listing = Path(work) / "list.txt"
+        listing.write_text("".join(f"file '{part.name}'\n" for part in parts), encoding="utf-8")
+        joined = Path(work) / "joined.mp3"
+        subprocess.run([ffmpeg_bin, "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
+                        "-c", "copy", str(joined)], check=True, capture_output=True)
+        return joined.read_bytes(), words
+
+
+def _decoded_seconds(path: Path, ffmpeg_bin: str) -> float:
+    """디코딩한 길이. MP3 머리말의 추정 길이를 쓰면 묶음마다 자막이 조금씩 밀린다."""
+    raw = subprocess.run([ffmpeg_bin, "-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
+                         check=True, capture_output=True).stdout
+    return len(raw) / 32000
+
+
 def synthesize(
     narrations: Sequence[str],
     *,
@@ -109,12 +157,10 @@ def synthesize(
             # ElevenLabs는 1.2배까지만 받는다. 넘는 몫은 받은 음성을 FFmpeg atempo로 마저 빠르게 한다(음높이 유지).
             api_speed = min(_ELEVENLABS_MAX_SPEED, speed)
             tempo = speed / api_speed
-            audio, aligned = elevenlabs_tts.generate(
-                spoken_text(script), api_key=settings.elevenlabs_api_key,
-                voice=settings.elevenlabs_voice, model=settings.elevenlabs_model,
-                speed=api_speed, stability=settings.elevenlabs_stability,
-                similarity=settings.elevenlabs_similarity,
-            )
+            audio, aligned = _eleven(narrations, audio_path, ffmpeg_bin, dict(
+                api_key=settings.elevenlabs_api_key, voice=settings.elevenlabs_voice,
+                model=settings.elevenlabs_model, speed=api_speed, stability=settings.elevenlabs_stability,
+                similarity=settings.elevenlabs_similarity))
             if tempo > 1.001:
                 aligned = [(start / tempo, end / tempo, text) for start, end, text in aligned]
             scenes = _split_by_scene(narrations, [Word(*word) for word in aligned])

@@ -6,12 +6,12 @@ from typing import Any, Sequence
 
 from .client import Snapshot
 from .speech import (
-    CLOSING_LINE, CLOSING_SCREEN, end_sentence, long_opening_line, opening_line, plain_number,
+    CLOSING_LINE, CLOSING_SCREEN, _with_direction, end_sentence, long_opening_line, opening_line, plain_number,
     speak_leader_change, speak_markets, spoken_day, to_polite_text, to_spoken_question, transition, week_of_month,
 )
 
 _FOLLOWING = ("이번에는", "다음으로", "다음은", "이어서", "마지막으로")
-TEASER_END = "자세한 흐름은 일요일 전체판에서 다룹니다."
+TEASER_END = "자세한 흐름은 토요일 전체판에서 다룹니다."
 
 
 def _placed(opener: str | None, index: int, count: int) -> str | None:
@@ -380,15 +380,107 @@ def _outro(shown_stamp: str) -> Scene:
                  narration=CLOSING_LINE, source_note=f"자료 기준 {shown_stamp}")
 
 
+def _price_words(row: dict) -> tuple[str, str, str]:
+    """가격 한 줄의 (지금 값, 화면 변화, 음성 문장)."""
+    first, last = row["first"], row["last"]
+    if row["kind"] == "rate":
+        moved = round((last - first) * 100)
+        now, change = f"{last:.2f}%", f"{moved:+d}bp"
+        spoken = (f"{row['name']} 금리는 {last:.2f}%로, " + (
+            f"한 주 사이 {abs(moved)}bp {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved else "한 주 전과 같습니다."))
+    elif row["kind"] == "index":
+        moved = round((last / first - 1) * 100, 1)
+        now, change = f"{last:,.2f}", f"{moved:+.1f}%"
+        topic = "은" if (ord(row["name"][-1]) - 0xAC00) % 28 else "는"
+        spoken = (f"{row['name']}{topic} {_with_direction(f'{last:,.0f}')}, " + (
+            f"한 주 동안 {abs(moved)}% {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved else "한 주 전과 같습니다."))
+    else:
+        moved = round(last - first, 1)
+        now, change = f"{last:,.1f}", f"{moved:+.1f}원"
+        spoken = (f"{row['name']} 환율은 {last:,.1f}원으로, " + (
+            f"한 주 동안 {abs(moved)}원 {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved else "한 주 전과 같습니다."))
+    return now, change, spoken
+
+
+def _price_rows(prices: Sequence[dict]) -> tuple[tuple[str, str, float], ...]:
+    """화면의 가격 줄. (이름, "지금  변화", 방향 -1·0·1)."""
+    rows = []
+    for row in prices:
+        now, change, _ = _price_words(row)
+        rows.append((row["name"], f"{now}  {change}", float((row["last"] > row["first"]) - (row["last"] < row["first"]))))
+    return tuple(rows)
+
+
+def _analysis_scene(kind: str, kicker: str, title: str, sentences: Sequence[str], shown_stamp: str, *,
+                    points: Sequence[str] = (), prices: Sequence[dict] = (), sentiment: Sequence[tuple] = (),
+                    evidence: Sequence[str] = ()) -> Scene:
+    narration = " ".join(end_sentence(text) for text in sentences)
+    return Scene(
+        kind=kind, title=title, kicker=kicker, narration=narration, body="\n".join(points) or title,
+        bullets=tuple(points), options=_price_rows(prices),
+        trend=tuple((day, float(score)) for day, score in sentiment),
+        source_note=f"자료 기준 {shown_stamp}", evidence=tuple(evidence), visual_query=_VISUAL_QUERIES["general"],
+    )
+
+
+def _price_scene(prices: dict[str, dict], shown_stamp: str) -> Scene:
+    """한 주의 시장 숫자판. 전부 코드가 쓴다."""
+    rows = list(prices.values())
+    first = min(row["first_day"] for row in rows)
+    last = max(row["last_day"] for row in rows)
+    return _analysis_scene(
+        "prices", "시장 숫자", "한 주의 금리·지수·환율",
+        ["먼저 한 주 동안 실제 시장이 어떻게 움직였는지 숫자부터 보겠습니다.", *(_price_words(row)[2] for row in rows)],
+        shown_stamp, prices=rows,
+        evidence=(f"비교 기간 {first} ~ {last}", "자료: 한국은행 ECOS, 미 재무부 국채 수익률",
+                  *(f"{row['name']}: {row['first']} ({row['first_day']}) → {row['last']} ({row['last_day']})"
+                    for row in rows)),
+    )
+
+
+def _market_scene(item: dict, name: str, shown_stamp: str) -> Scene:
+    return _analysis_scene(
+        "market", f"{name} 시장", item["headline"], [f"{name} 시장입니다.", *item["sentences"]], shown_stamp,
+        points=item["points"], prices=item.get("prices") or (), sentiment=item.get("sentiment") or (),
+        evidence=(f"근거: {name} 시장상황 보고서 {', '.join(item.get('dates') or [])}", "해설: 모델(보고서·감성·가격만 입력)"),
+    )
+
+
+_THEME_LEADS = {
+    "happened": ("무슨 일이 있었나", "이번 주 가장 관심이 늘어난 흐름은 {theme}입니다. 무슨 일이 있었는지부터 보겠습니다."),
+    "consensus": ("확률은 어떻게 반응했나", "참여자들의 확률은 어떻게 반응했을까요."),
+    "scenarios": ("갈림길", "앞으로의 갈림길을 정리하겠습니다."),
+    "watch": ("확인할 것", "확인할 것은 이렇습니다."),
+}
+
+
+def _theme_scenes(theme: dict, shown_stamp: str) -> list[Scene]:
+    scenes = []
+    for part, (label, lead) in _THEME_LEADS.items():
+        if theme.get(part):
+            scenes.append(_analysis_scene(
+                "theme", f"심층 · {theme['theme']}", theme["headline"] if part == "happened" else label,
+                [lead.format(theme=theme["theme"]), *theme[part]], shown_stamp,
+                points=theme["points"] if part in {"happened", "consensus"} else (),
+                evidence=("근거: 미국·한국 시장상황 보고서, 해당 흐름의 예측 질문 확률, 공식 가격", "해설: 모델"),
+            ))
+    return scenes
+
+
 def build_long_scenario(
     summary: dict, *, tracked: Sequence[dict], interest: Sequence[dict], schedule: Sequence[dict],
-    production_date: date,
+    production_date: date, analysis: dict | None = None,
 ) -> Scenario:
-    """롱폼(주 1회): 추적 주제의 한 주 → 한 주의 관심 추이 → 다음 주 주요 일정(운영자 지시 2026-11-30).
+    """롱폼(주 1회): 시장 숫자 → 시장별 분석 → 핵심 흐름 심층 → 추적 주제의 한 주 → 관심 추이 → 다음 주 일정
+    (운영자 지시 2026-11-30, 분석 2026-12-01). 분량 제한은 없다.
 
     그날의 새 질문은 알리지 않는다 — 그것은 숏폼의 몫이다.
     """
-    if not (tracked or interest or schedule):
+    analysis = analysis or {}
+    prices = analysis.get("prices") or {}
+    markets = analysis.get("markets") or []
+    theme = analysis.get("theme")
+    if not (tracked or interest or schedule or markets):
         raise ValueError("롱폼에 담을 내용이 없습니다")
     source_stamp = summary["generated_at"]
     shown_stamp = datetime.fromisoformat(source_stamp).strftime("%m/%d %H:%M %z")
@@ -399,6 +491,12 @@ def build_long_scenario(
         source_note=f"자료 기준 {shown_stamp}",
         evidence=(f"추적 {len(tracked)} · 관심 주제 {len(interest)} · 일정 {len(schedule)}",),
     )]
+    if prices:
+        scenes.append(_price_scene(prices, shown_stamp))
+    names = {"US": "미국", "KR": "한국", "CN": "중국", "JP": "일본", "EU": "유럽"}
+    scenes.extend(_market_scene(item, names[item["market"]], shown_stamp) for item in markets)
+    if theme:
+        scenes.extend(_theme_scenes(theme, shown_stamp))
     scenes.extend(_deep_scene(view, position, shown_stamp) for position, view in enumerate(tracked))
     if interest:
         scenes.append(_interest_scene(interest, shown_stamp))
