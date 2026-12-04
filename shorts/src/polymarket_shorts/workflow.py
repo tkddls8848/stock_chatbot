@@ -92,6 +92,7 @@ def _scenario(payload: dict) -> Scenario:
                      for row in payload["scenes"]),
         lead_label=payload.get("lead_label", ""), lead_volume=payload.get("lead_volume", ""),
         layout=payload.get("layout", "short"),
+        ticker=tuple(tuple(row) for row in payload.get("ticker") or ()),
     )
 
 

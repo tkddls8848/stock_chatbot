@@ -6,7 +6,7 @@ from typing import Any, Sequence
 
 from .client import Snapshot
 from .speech import (
-    CLOSING_LINE, CLOSING_SCREEN, _with_direction, end_sentence, long_opening_line, opening_line, plain_number,
+    CLOSING_LINE, CLOSING_SCREEN, end_sentence, long_opening_line, opening_line, plain_number,
     speak_leader_change, speak_markets, spoken_day, to_polite_text, to_spoken_question, transition, week_of_month,
 )
 
@@ -96,6 +96,8 @@ class Scenario:
     lead_volume: str = ""
     # "short"(세로, 매일) 또는 "long"(가로, 주 1회). 렌더러와 업로드 조건이 갈린다.
     layout: str = "short"
+    # 숏폼 아래 시세 띠(코스피·코스닥·원/달러): (이름, 값, 변화, 방향 -1·0·1). 제작 때 못 읽으면 비어 띠를 그리지 않는다.
+    ticker: tuple[tuple[str, str, str, int], ...] = ()
 
     @property
     def narration(self) -> str:
@@ -112,6 +114,7 @@ class Scenario:
             "lead_label": self.lead_label,
             "lead_volume": self.lead_volume,
             "layout": self.layout,
+            "ticker": [list(row) for row in self.ticker],
         }
 
 
@@ -380,26 +383,40 @@ def _outro(shown_stamp: str) -> Scene:
                  narration=CLOSING_LINE, source_note=f"자료 기준 {shown_stamp}")
 
 
+# 숫자판에 한꺼번에 보이는 것: 한·미·일·중의 대표 지수, 환율, 10년 국채금리.
+PRICE_OVERVIEW = ("kospi", "kosdaq", "sp500", "nasdaq", "nikkei", "sse", "usdkrw", "usdjpy", "usdcny", "ktb10",
+                  "ust10", "jgb10", "cn10")
+
+
 def _price_words(row: dict) -> tuple[str, str, str]:
-    """가격 한 줄의 (지금 값, 화면 변화, 음성 문장)."""
-    first, last = row["first"], row["last"]
-    if row["kind"] == "rate":
-        moved = round((last - first) * 100)
-        now, change = f"{last:.2f}%", f"{moved:+d}bp"
-        spoken = (f"{row['name']} 금리는 {last:.2f}%로, " + (
-            f"한 주 사이 {abs(moved)}bp {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved else "한 주 전과 같습니다."))
-    elif row["kind"] == "index":
-        moved = round((last / first - 1) * 100, 1)
-        now, change = f"{last:,.2f}", f"{moved:+.1f}%"
-        topic = "은" if (ord(row["name"][-1]) - 0xAC00) % 28 else "는"
-        spoken = (f"{row['name']}{topic} {_with_direction(f'{last:,.0f}')}, " + (
-            f"한 주 동안 {abs(moved)}% {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved else "한 주 전과 같습니다."))
+    """가격 한 줄의 (지금 값, 화면 변화, 음성 문장). 이름 뒤 조사를 붙이지 않는다 — 이름마다 받침이 달라 틀리기 쉽다."""
+    first, last, kind, unit = row.get("first"), row["last"], row["kind"], row.get("unit", "")
+    digits = row.get("digits", 1)
+    if kind == "rate":
+        now, base = f"{last:.2f}%", f"{row['name']} 금리 {last:.2f}%"
+    elif kind == "index":
+        now = f"{last:,.2f}"
+        base = f"{row['name']} {last:,.0f}" if last >= 1000 else f"{row['name']} {last:,.2f}"
     else:
-        moved = round(last - first, 1)
-        now, change = f"{last:,.1f}", f"{moved:+.1f}원"
-        spoken = (f"{row['name']} 환율은 {last:,.1f}원으로, " + (
-            f"한 주 동안 {abs(moved)}원 {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved else "한 주 전과 같습니다."))
-    return now, change, spoken
+        now, base = f"{last:,.{digits}f}", f"{row['name']} 환율 {last:,.{digits}f}{unit}"
+    if first is None:
+        return now, "–", f"{base}입니다."
+    span = (date.fromisoformat(row["last_day"]) - date.fromisoformat(row["first_day"])).days
+    period = "한 주" if span >= 6 else f"{span}일"
+    if kind == "rate":
+        moved = round((last - first) * 100)
+        change = f"{moved:+d}bp"
+        tail = f"{period} 사이 {abs(moved)}bp {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved else f"{period} 전과 같습니다."
+    elif kind == "index":
+        moved = round((last / first - 1) * 100, 1)
+        change = f"{moved:+.1f}%"
+        tail = f"{period} 동안 {abs(moved)}% {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved else f"{period} 전과 같습니다."
+    else:
+        moved = round(last - first, digits)
+        change = f"{moved:+.{digits}f}{unit}"
+        tail = (f"{period} 동안 {abs(moved)}{unit} {'올랐습니다' if moved > 0 else '내렸습니다'}." if moved
+                else f"{period} 전과 같습니다.")
+    return now, change, f"{base}, {tail}"
 
 
 def _price_rows(prices: Sequence[dict]) -> tuple[tuple[str, str, float], ...]:
@@ -407,7 +424,9 @@ def _price_rows(prices: Sequence[dict]) -> tuple[tuple[str, str, float], ...]:
     rows = []
     for row in prices:
         now, change, _ = _price_words(row)
-        rows.append((row["name"], f"{now}  {change}", float((row["last"] > row["first"]) - (row["last"] < row["first"]))))
+        first = row.get("first")
+        direction = 0.0 if first is None else float((row["last"] > first) - (row["last"] < first))
+        rows.append((row["name"], f"{now}  {change}", direction))
     return tuple(rows)
 
 
@@ -424,15 +443,15 @@ def _analysis_scene(kind: str, kicker: str, title: str, sentences: Sequence[str]
 
 
 def _price_scene(prices: dict[str, dict], shown_stamp: str) -> Scene:
-    """한 주의 시장 숫자판. 전부 코드가 쓴다."""
-    rows = list(prices.values())
-    first = min(row["first_day"] for row in rows)
-    last = max(row["last_day"] for row in rows)
+    """한 주의 시장 숫자판: 한·미·일·중의 대표 지수·환율·10년 국채금리. 전부 코드가 쓴다."""
+    rows = [prices[key] for key in PRICE_OVERVIEW if key in prices] or list(prices.values())
+    days = [row["last_day"] for row in rows]
     return _analysis_scene(
-        "prices", "시장 숫자", "한 주의 금리·지수·환율",
+        "prices", "시장 숫자", "한 주의 지수·환율·금리",
         ["먼저 한 주 동안 실제 시장이 어떻게 움직였는지 숫자부터 보겠습니다.", *(_price_words(row)[2] for row in rows)],
         shown_stamp, prices=rows,
-        evidence=(f"비교 기간 {first} ~ {last}", "자료: 한국은행 ECOS, 미 재무부 국채 수익률",
+        evidence=(f"최신 값 기준일 {min(days)} ~ {max(days)}",
+                  "자료: 한국은행 ECOS, 미 재무부, 일본 재무성, 중국 ChinaBond(국채), 야후(지수·달러인덱스)",
                   *(f"{row['name']}: {row['first']} ({row['first_day']}) → {row['last']} ({row['last_day']})"
                     for row in rows)),
     )
@@ -448,15 +467,45 @@ def _market_scene(item: dict, name: str, shown_stamp: str) -> Scene:
 
 _THEME_LEADS = {
     "happened": ("무슨 일이 있었나", "이번 주 가장 관심이 늘어난 흐름은 {theme}입니다. 무슨 일이 있었는지부터 보겠습니다."),
-    "consensus": ("확률은 어떻게 반응했나", "참여자들의 확률은 어떻게 반응했을까요."),
-    "scenarios": ("갈림길", "앞으로의 갈림길을 정리하겠습니다."),
+    "consensus": ("확률은 어떻게 반응했나", "참여자들의 확률은 어떻게 움직였을까요."),
     "watch": ("확인할 것", "확인할 것은 이렇습니다."),
 }
+
+
+def _shifts_scene(theme: dict, shown_stamp: str) -> Scene:
+    """확률 변화 표: 답마다 일주일 전 → 지금과 변화 폭, 기한별 질문은 시점이 앞당겨졌는지 뒤로 밀렸는지.
+
+    options=(이름, "이전→지금", 변화 %p), trend=(묶음 이름|판정, 묶음의 첫 줄 번호). 숫자와 판정은 코드가 계산했다.
+    """
+    shifts = theme["shifts"]
+    options, headers = [], []
+    for group in shifts["groups"]:
+        headers.append((f"{group['title']}|{group['verdict']}", float(len(options))))
+        options.extend((row["label"], f"{_pct(row['before'])}→{_pct(row['now'])}", row["delta"]) for row in group["rows"])
+    sentences = [_THEME_LEADS["consensus"][1], *shifts["sentences"], *(theme.get("consensus") or ())]
+    return Scene(
+        kind="shifts", title="확률은 어떻게 움직였나", kicker=f"심층 · {theme['theme']}",
+        narration=" ".join(end_sentence(text) for text in sentences),
+        body="\n".join(f"{name} {change} ({delta:+g}%p)" for name, change, delta in options),
+        options=tuple(options), trend=tuple(headers), bullets=tuple(theme.get("points") or ()),
+        source_note=f"자료 기준 {shown_stamp}",
+        evidence=("근거: 이 흐름의 예측 질문의 지금·일주일 전 확률(추적 기록)", "표의 숫자·시점 판정: 코드, 이름·묶음: 모델",
+                  *(f"{group['title']}({group['kind']}) 시점 판정: {group['verdict'] or '해당 없음'}"
+                    for group in shifts["groups"])),
+        visual_query=_VISUAL_QUERIES["general"],
+    )
+
+
+def _pct(value: float) -> str:
+    return f"{value * 100:.1f}".rstrip("0").rstrip(".") + "%"
 
 
 def _theme_scenes(theme: dict, shown_stamp: str) -> list[Scene]:
     scenes = []
     for part, (label, lead) in _THEME_LEADS.items():
+        if part == "consensus" and theme.get("shifts"):
+            scenes.append(_shifts_scene(theme, shown_stamp))
+            continue
         if theme.get(part):
             scenes.append(_analysis_scene(
                 "theme", f"심층 · {theme['theme']}", theme["headline"] if part == "happened" else label,

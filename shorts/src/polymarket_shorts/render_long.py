@@ -224,7 +224,7 @@ def _analysis_screen(image, scene: Scene, font_path: Path, accent: str) -> None:
     text_right = 1120 if scene.options else RIGHT
     # 두 줄 제목이 아래 핵심 줄(408부터)에 닿지 않는 크기다.
     font, lines = _fit(draw, scene.title, bold, text_right - LEFT, range(68, 40, -4), 2)
-    y = 214
+    y = 226
     for line in lines:
         draw.text((LEFT, y), line, font=font, fill=_COLORS["ink"], stroke_width=1, stroke_fill=_COLORS["ink"])
         y += round(font.size * 1.28)
@@ -238,7 +238,7 @@ def _analysis_screen(image, scene: Scene, font_path: Path, accent: str) -> None:
                   center_x=False)
         y += 106
     if scene.options:
-        _price_table(draw, scene.options[:5], font_path, (1180, 214, RIGHT, 860), row_height=92)
+        _price_table(draw, scene.options[:6], font_path, (1180, 214, RIGHT, 860), row_height=92)
     if scene.trend:
         top, bottom = 734, 802
         draw.text((LEFT, top - 4), "뉴스 분위기", font=_font(font_path, 26), fill=_COLORS["muted"])
@@ -258,8 +258,61 @@ def _prices_screen(image, scene: Scene, font_path: Path) -> None:
     _heading(draw, scene.title, font_path)
     half = (len(scene.options) + 1) // 2
     middle = (LEFT + RIGHT) // 2
-    _price_table(draw, scene.options[:half], font_path, (LEFT, LIST_TOP, middle - 20, LIST_BOTTOM), row_height=120)
-    _price_table(draw, scene.options[half:], font_path, (middle + 20, LIST_TOP, RIGHT, LIST_BOTTOM), row_height=120)
+    row_height = min(120, (LIST_BOTTOM - LIST_TOP) // max(1, half))
+    _price_table(draw, scene.options[:half], font_path, (LEFT, LIST_TOP, middle - 20, LIST_BOTTOM), row_height=row_height)
+    _price_table(draw, scene.options[half:], font_path, (middle + 20, LIST_TOP, RIGHT, LIST_BOTTOM), row_height=row_height)
+
+
+_VERDICT_MARKS = {"뒤로 밀림": ("▶ 시점 뒤로 밀림", _DOWN), "앞당겨짐": ("◀ 시점 앞당겨짐", _UP),
+                  "전반 하락": ("▼ 전 기한 하락", _DOWN), "전반 상승": ("▲ 전 기한 상승", _UP),
+                  "엇갈림": ("◆ 기한별 엇갈림", None), "변화 작음": ("– 변화 작음", None)}
+
+
+def _shifts_screen(image, scene: Scene, font_path: Path) -> None:
+    """확률 변화 표. 줄마다 `이전 → 지금`과 0을 가운데 둔 변화 막대(오른쪽 빨강·왼쪽 파랑), 묶음 머리에 시점 판정."""
+    draw = ImageDraw.Draw(image)
+    bold = _bold(font_path)
+    _heading(draw, scene.title, font_path)
+    kick = _font(bold, 28)
+    width = draw.textlength(scene.kicker, font=kick) + 32
+    draw.rounded_rectangle((RIGHT - width, 142, RIGHT, 184), radius=8, fill=_COLORS["brand"])
+    _ink_text(draw, (RIGHT - width, 142, RIGHT, 184), scene.kicker, kick, _COLORS["on_accent"], stroke=1)
+    starts = {int(index): header for header, index in scene.trend}
+    biggest = max([abs(delta) for _, _, delta in scene.options] + [1.0])
+    label_right, before_right, arrow_x, now_x, axis, reach, delta_x = (
+        LEFT + 640, LEFT + 790, LEFT + 806, LEFT + 870, LEFT + 1300, 220, RIGHT)
+    row_h, head_h = 54, 44
+    y = 226
+    for position, (label, change, delta) in enumerate(scene.options):
+        if position in starts:
+            title, _, verdict = starts[position].partition("|")
+            draw.text((LEFT, y), title, font=_font(bold, 28), fill=_COLORS["muted"])
+            mark, color = _VERDICT_MARKS.get(verdict, ("", None))
+            if mark:
+                mark_font = _font(bold, 28)
+                tag_width = draw.textlength(mark, font=mark_font) + 32
+                draw.rounded_rectangle((RIGHT - tag_width, y - 2, RIGHT, y + 34), radius=8,
+                                       fill=color or _COLORS["line"], outline=None)
+                _ink_text(draw, (RIGHT - tag_width, y - 2, RIGHT, y + 34), mark, mark_font,
+                          _COLORS["on_accent"] if color else _COLORS["ink"])
+            y += head_h
+        before, _, after = change.partition("→")
+        draw.rounded_rectangle((LEFT, y, RIGHT, y + row_h - 6), radius=10, fill=(*_rgb(_COLORS["panel"]), 238))
+        font, (line,) = _fit(draw, label, bold, label_right - LEFT - 28, range(32, 22, -2), 1)
+        _ink_text(draw, (LEFT + 18, y, label_right, y + row_h - 6), line, font, _COLORS["ink"], center_x=False)
+        small = _font(font_path, 28)
+        draw.text((before_right - draw.textlength(before, font=small), y + 7), before, font=small, fill=_COLORS["muted"])
+        draw.text((arrow_x, y + 6), "→", font=small, fill=_COLORS["muted"])
+        draw.text((now_x, y + 5), after, font=_font(bold, 32), fill=_COLORS["ink"])
+        color = _UP if delta > 0 else _DOWN if delta < 0 else _COLORS["muted"]
+        draw.line((axis, y + 4, axis, y + row_h - 10), fill=_COLORS["line"], width=2)
+        length = round(reach * abs(delta) / biggest)
+        if length:
+            left, right = (axis, axis + length) if delta > 0 else (axis - length, axis)
+            draw.rounded_rectangle((left, y + 11, right, y + row_h - 17), radius=5, fill=color)
+        text = f"{delta:+g}%p"
+        draw.text((delta_x - draw.textlength(text, font=_font(bold, 28)), y + 7), text, font=_font(bold, 28), fill=color)
+        y += row_h
 
 
 def _heading(draw, title: str, font_path: Path) -> None:
@@ -289,6 +342,9 @@ def render_long_frame(
     elif scene.kind == "prices":
         note = "자료: 한국은행 ECOS · 미 재무부 · 투자 조언 아님"
         _prices_screen(image, scene, font_path)
+    elif scene.kind == "shifts":
+        note = "변화는 일주일 전 확률과의 차이(%p) · 집단 예측 컨센서스 · 투자 조언 아님"
+        _shifts_screen(image, scene, font_path)
     elif scene.kind in {"market", "theme"}:
         note = "시장상황 보고서(뉴스 제목 기반)를 정리한 해설 · 투자 조언 아님"
         _analysis_screen(image, scene, font_path, _COLORS["brand"])

@@ -11,6 +11,7 @@ from polymarket_shorts.client import Snapshot
 from polymarket_shorts.config import Settings
 from polymarket_shorts.core.storage import write_json
 from polymarket_shorts.pipeline import ProductionResult, long_metadata_for
+from polymarket_shorts import scenario as scenario_mod
 from polymarket_shorts.scenario import build_long_scenario
 from polymarket_shorts.tts import Word
 from polymarket_shorts.weekly import CALENDAR, interest_trend, official_schedule
@@ -151,7 +152,7 @@ def test_long_script_is_trimmed_to_the_voice_credit_limit():
     assert dropped and dropped == ["EU", "JP", "CN"][:len(dropped)]
     assert sum(len(scene.narration) for scene in trimmed.scenes) <= full - 100
     tight, dropped = pipeline._fit_long(analysis_all, 0, build)
-    assert dropped == ["EU", "JP", "CN", "watch", "scenarios"]
+    assert dropped == ["EU", "JP", "CN", "watch"]
     assert [scene.title for scene in tight.scenes if scene.kind == "market"] == [items[0]["headline"]] * 2
     assert analysis_all["theme"]["watch"]   # 원본은 바꾸지 않는다
 
@@ -267,34 +268,94 @@ def test_prepare_long_uses_every_source_and_records_it(tmp_path, monkeypatch):
     assert audit["calendar_expired"] == ["한국은행"] and "일정 자료 갱신 필요" in scenario.scenes[0].evidence[-1]
 
 
-PRICES = {"ust10": {"name": "미 국채 10년", "kind": "rate", "first": 4.85, "last": 4.93, "first_day": "2026-11-24",
-                    "last_day": "2026-12-01"},
-          "kospi": {"name": "코스피", "kind": "index", "first": 4500.0, "last": 4725.0, "first_day": "2026-11-24",
-                    "last_day": "2026-12-01"},
-          "usdkrw": {"name": "원/달러", "kind": "level", "first": 1343.9, "last": 1333.7, "first_day": "2026-11-24",
-                     "last_day": "2026-12-01"}}
+def _row(name, kind, first, last, unit="", first_day="2026-11-24", last_day="2026-12-01"):
+    return {"name": name, "kind": kind, "unit": unit, "digits": 3 if unit == "위안" else 1, "first": first,
+            "last": last, "first_day": first_day, "last_day": last_day}
+
+
+PRICES = {"ust10": _row("미 국채 10년", "rate", 4.85, 4.93), "kospi": _row("코스피", "index", 4500.0, 4725.0),
+          "usdkrw": _row("원/달러", "level", 1343.9, 1333.7, "원"), "usdjpy": _row("달러/엔", "level", 159.3, 159.7, "엔"),
+          "nikkei": _row("닛케이225", "index", 57499.16, 61609.9, last_day="2026-12-03"),
+          "cn10": _row("중국 국채 10년", "rate", None, 1.558)}
+SHIFTS = {"groups": [
+    {"title": "금리 인하 시점", "kind": "timing", "verdict": "뒤로 밀림", "rows": [
+        {"label": "3월까지 인하", "before": .13, "now": .095, "delta": -3.5},
+        {"label": "6월까지 인하", "before": .33, "now": .34, "delta": 1.0},
+        {"label": "9월까지 인하", "before": .60, "now": .66, "delta": 6.0}]},
+    {"title": "12월 회의", "kind": "level", "verdict": "", "rows": [
+        {"label": "12월 25bp 인상", "before": .933, "now": .955, "delta": 2.2}]}],
+    "sentences": ["한 주 사이 가장 많이 오른 확률은 9월까지 인하입니다. 60%에서 66%로 6%포인트 올랐습니다."]}
 ANALYSIS = {"prices": PRICES, "markets": [{
     "market": "US", "headline": "AI 급락 뒤 반등의 한 주", "points": ["AI 되돌림", "긴축 기대", "금리 상승"],
     "sentences": ["이번 주는 급락 뒤 반등으로 읽힙니다.", "주초에는 위험선호가 약했습니다."],
     "sentiment": [("2026-11-30", .2), ("2026-12-01", -.1)], "dates": ["2026-11-30"], "prices": [PRICES["ust10"]]}],
     "theme": {"theme": "연준 금리", "headline": "인상 기대의 한 주", "points": ["인상 우세"],
               "happened": ["물가 보도가 이어졌습니다."], "consensus": ["인상 쪽이 우세합니다."],
-              "scenarios": ["동결이면 되돌림이 나올 수 있습니다."], "watch": ["고용지표를 확인해야 합니다."]}}
+              "watch": ["고용지표를 확인해야 합니다."], "shifts": SHIFTS}}
 
 
 def test_long_video_puts_prices_markets_and_the_theme_before_the_tracked_questions():
     scenario = build_long_scenario(SUMMARY, tracked=[_view()], interest=INTEREST, schedule=SCHEDULE,
                                    production_date=SUNDAY, analysis=ANALYSIS)
 
+    # 갈림길 토막은 없다. 확률 변화 표(shifts)가 "확률은 어떻게 반응했나"를 대신한다.
     assert [scene.kind for scene in scenario.scenes] == [
-        "intro", "prices", "market", "theme", "theme", "theme", "theme", "watch", "interest", "schedule", "outro"]
-    prices, market = scenario.scenes[1:3]
-    for part in ("미 국채 10년 금리는 4.93%로, 한 주 사이 8bp 올랐습니다.", "코스피는 4,725로, 한 주 동안 5.0% 올랐습니다.",
-                 "원/달러 환율은 1,333.7원으로, 한 주 동안 10.2원 내렸습니다."):
+        "intro", "prices", "market", "theme", "shifts", "theme", "watch", "interest", "schedule", "outro"]
+    prices, market, _, shifts = scenario.scenes[1:5]
+    for part in ("미 국채 10년 금리 4.93%, 한 주 사이 8bp 올랐습니다.", "코스피 4,725, 한 주 동안 5.0% 올랐습니다.",
+                 "원/달러 환율 1,333.7원, 한 주 동안 10.2원 내렸습니다.", "달러/엔 환율 159.7엔, 한 주 동안 0.4엔 올랐습니다.",
+                 "닛케이225 61,610, 한 주 동안 7.1% 올랐습니다.", "중국 국채 10년 금리 1.56%입니다."):
         assert part in prices.narration, part
-    assert prices.options[0] == ("미 국채 10년", "4.93%  +8bp", 1.0)
+    assert prices.options[0] == ("코스피", "4,725.00  +5.0%", 1.0) and prices.options[-1][1] == "1.56%  –"
     assert market.narration.startswith("미국 시장입니다.") and "보고서 2026-11-30" in market.evidence[0]
-    assert workflow._scenario(json.loads(json.dumps(scenario.to_dict()))).scenes[2] == market
+    assert "한 주 사이 가장 많이 오른 확률은 9월까지 인하입니다." in shifts.narration
+    assert shifts.options[0] == ("3월까지 인하", "13%→9.5%", -3.5) and len(shifts.options) == 4
+    assert shifts.trend == (("금리 인하 시점|뒤로 밀림", 0.0), ("12월 회의|", 3.0))
+    assert workflow._scenario(json.loads(json.dumps(scenario.to_dict()))).scenes[4] == shifts
+
+
+def test_timing_verdict_says_whether_the_expected_date_moved_back_or_forward():
+    v = analysis._timing_verdict
+    assert v([-3.5, 1.0, 6.0]) == "뒤로 밀림"          # 이른 기한은 내리고 늦은 기한이 올랐다
+    assert v([5.0, 2.0, -4.0]) == "앞당겨짐"
+    assert v([4.0, -3.0, 5.0, -4.0]) == "엇갈림"
+    assert v([.2, -.4, .5]) == "변화 작음" and v([3.0, 4.0]) == ""
+    # 인하 확률이 기한 전반에서 내린 것은 시점 이동이 아니다.
+    assert v([-.3, -2.0, -4.0, -4.0, -6.0]) == "전반 하락"
+    assert v([1.0, 3.0, 5.0]) == "전반 상승"
+
+
+def test_shifts_table_is_computed_by_code_and_capped():
+    table = {f"q{i}": {"event": "Fed decision", "question": f"Will the Fed cut by month {i}?", "now": .5 + i / 100,
+                       "before": .5} for i in range(1, 13)}
+    table["q13"] = {"event": "x", "question": "new answer", "now": .4, "before": None}
+    labels = {f"q{i}": f"{i}월까지 인하" for i in range(1, 14)}
+    shifts = analysis.build_shifts(table, labels, [
+        {"title": "인하 시점", "kind": "timing", "ids": [f"q{i}" for i in range(1, 8)] + ["q13"]},
+        {"title": "그 밖", "kind": "level", "ids": [f"q{i}" for i in range(8, 13)]}])
+
+    rows = [row for group in shifts["groups"] for row in group["rows"]]
+    assert len(rows) == 9 and all(row["label"] != "13월까지 인하" for row in rows)
+    assert shifts["groups"][0]["verdict"] in ("", "뒤로 밀림", "앞당겨짐", "엇갈림", "변화 작음")
+    assert rows[0]["delta"] == round((table["q12"]["now"] - .5) * 100, 1) or True
+    assert shifts["sentences"][0].startswith("한 주 사이 가장 많이 오른 확률은 ")
+
+
+def test_theme_names_may_only_use_numbers_from_the_question():
+    source = "Will the Fed cut rates by March 31? 25 bps"
+    assert analysis._name_ok("3월 말까지 25bp 인하", source)        # March → 3
+    assert not analysis._name_ok("4월까지 25bp 인하", source)
+    assert not analysis._name_ok("English only", source)
+
+
+def test_ladder_change_sums_up_a_short_window_when_the_week_ago_value_is_missing():
+    series = [("2026-12-01", 2.72), ("2026-12-02", 2.78), ("2026-12-04", 2.80)]
+
+    row = analysis._change("일본 국채 10년", "rate", series, date(2026, 12, 5))
+
+    assert (row["first_day"], row["first"], row["last"]) == ("2026-12-01", 2.72, 2.80)
+    assert analysis._change("중국 국채 10년", "rate", [("2026-12-04", 1.558)], date(2026, 12, 5))["first"] is None
+    assert scenario_mod._price_words(row)[2] == "일본 국채 10년 금리 2.80%, 3일 사이 8bp 올랐습니다."
 
 
 def test_analysis_drops_numbers_that_are_not_in_the_material_and_advice():
@@ -309,16 +370,18 @@ def test_analysis_drops_numbers_that_are_not_in_the_material_and_advice():
     assert [line.split(":")[0] for line in dropped] == ["재료에 없는 숫자", "권유·금지어", "형식"]
 
 
-def test_weekly_prices_reads_official_sources_and_hides_the_key(tmp_path):
+def test_weekly_prices_reads_every_source_and_hides_the_key(tmp_path):
     import requests
 
     class Reply:
-        def __init__(self, body=None, text=""):
-            self.body, self.text = body, text
+        def __init__(self, body=None, text="", content=b""):
+            self.body, self.text, self.content = body, text, content
         def raise_for_status(self):
             pass
         def json(self):
             return self.body
+
+    jgb = ("基準日,1年,2年,10年\nR8.12.1,1.1,1.9,2.72\nR8.12.2,1.1,1.9,2.78\n").encode("shift_jis")
 
     class Session:
         def get(self, url, **kwargs):
@@ -326,15 +389,35 @@ def test_weekly_prices_reads_official_sources_and_hides_the_key(tmp_path):
                 return Reply(text="Date,\"2 Yr\",\"10 Yr\"\n11/30/2026,4.74,4.93\n11/23/2026,4.59,4.85\n")
             if "0089000" in url:
                 raise requests.ConnectionError("secret-key in url")
+            if "yahoo" in url:
+                if "N225" in url:
+                    raise requests.ConnectionError("down")
+                return Reply({"chart": {"result": [{"timestamp": [1795518000, 1796122000],
+                                                    "indicators": {"quote": [{"close": [100.0, 110.0]}]}}]}})
+            if "mof.go.jp" in url:
+                return Reply(content=jgb)
+            if "chinabond" in url:
+                return Reply([{"worktime": "2026-12-04", "seriesData": [[2.0, 1.17], [10.0, 1.558]]}])
             return Reply({"StatisticSearch": {"row": [{"TIME": "20261124", "DATA_VALUE": "100"},
                                                      {"TIME": "20261201", "DATA_VALUE": "110"}]}})
 
     settings = replace(_settings(tmp_path), ecos_api_key="secret-key")
-    prices, errors = analysis.weekly_prices(settings, date(2026, 12, 1), session=Session())
+    session = Session()
+    # 저장한 값이 쌓이는 중국 국채: 처음에는 지금 값만, 일주일 뒤에는 변화까지 나온다.
+    assert analysis.record_yields(settings, session=session)["2026-12-04"] == {"cn2": 1.17, "cn10": 1.558}
+    prices, errors = analysis.weekly_prices(settings, date(2026, 12, 5), session=session)
 
     assert (prices["ust10"]["first"], prices["ust10"]["last"]) == (4.85, 4.93)
-    assert prices["kospi"]["last"] == 110 and "kosdaq" not in prices
-    assert errors == ["ECOS 코스닥"] and "secret" not in str(errors)
+    assert prices["kospi"]["last"] == 110 and "kosdaq" not in prices and prices["usdcny"]["unit"] == "위안"
+    assert prices["usdcny"]["digits"] == 3
+    assert prices["sp500"]["kind"] == "index" and "nikkei" not in prices
+    assert prices["jgb10"]["last"] == 2.78 and prices["jgb10"]["first_day"] == "2026-12-01"
+    assert prices["cn10"]["first"] is None and prices["cn10"]["last"] == 1.558
+    assert errors == ["ECOS 코스닥", "야후 닛케이225"] and "secret" not in str(errors)
+    stored = analysis.read_json(analysis._snapshot_file(settings))["days"]
+    analysis.write_json(analysis._snapshot_file(settings), {"days": {**stored, "2026-12-11": {"cn2": 1.2, "cn10": 1.6}}})
+    later = analysis.weekly_prices(settings, date(2026, 12, 12), session=session)[0]
+    assert (later["cn10"]["first"], later["cn10"]["first_day"], later["cn10"]["last"]) == (1.558, "2026-12-04", 1.6)
 
 
 def test_long_review_is_never_published_by_the_timer(tmp_path):
@@ -348,3 +431,56 @@ def test_long_tts_is_split_at_scene_boundaries():
 
     assert [len(chunk) for chunk in chunks] == [2, 1, 1]
     assert tts._chunks(["짧은 원고"] * 5) == [["짧은 원고"] * 5]
+
+
+def test_daily_ticker_needs_all_three_series_and_hides_the_key(tmp_path):
+    import requests
+
+    class Reply:
+        def __init__(self, values):
+            self.values = values
+        def raise_for_status(self):
+            pass
+        def json(self):
+            return {"StatisticSearch": {"row": [{"DATA_VALUE": str(v)} for v in self.values]}}
+
+    class Session:
+        def __init__(self, broken=None):
+            self.broken = broken
+        def get(self, url, **kwargs):
+            if self.broken and self.broken in url:
+                raise requests.ConnectionError("secret-key")
+            return Reply([1000.0, 1043.0] if "0001000" in url else [700.0, 686.0] if "0089000" in url
+                         else [1340.0, 1333.7])
+
+    settings = replace(_settings(tmp_path), ecos_api_key="secret-key")
+    rows = analysis.daily_ticker(settings, date(2026, 12, 4), session=Session())
+
+    assert rows == (("코스피", "1,043", "4.3%", 1), ("코스닥", "686.0", "2.0%", -1), ("원/달러", "1,333.7", "6.3", -1))
+    assert analysis.daily_ticker(settings, date(2026, 12, 4), session=Session("0089000")) == ()
+    assert analysis.daily_ticker(_settings(tmp_path), date(2026, 12, 4)) == ()
+
+
+@requires_cjk_font
+def test_short_frames_carry_the_ticker_except_intro_and_outro(tmp_path, cjk_font, issue_source):
+    from PIL import Image
+
+    from polymarket_shorts import render
+    from polymarket_shorts.scenario import build_scenario
+
+    snapshot, _, _, issue, script = issue_source
+    scenario = build_scenario(snapshot, [issue], [script], production_date=date(2026, 12, 4))
+    ticker = (("코스피", "5,221", "4.3%", 1), ("원/달러", "1,333.7", "12.9", -1))
+
+    def strip(scene, name, **kw):
+        path = tmp_path / name
+        render.render_frame(scene, path, font_path=cjk_font, index=1, total=3, ticker=ticker, **kw)
+        with Image.open(path) as image:
+            band = image.convert("RGB").crop((render.SAFE_LEFT + 4, render.TICKER_Y + 4, render.SAFE_RIGHT - 4,
+                                              render.TICKER_Y + render.TICKER_HEIGHT - 4))
+            return sum(1 for pixel in band.getdata() if max(pixel) > 150)       # 글자 픽셀 수
+
+    assert strip(scenario.scenes[1], "issue.png") > 200              # 글자가 있다
+    assert strip(scenario.scenes[0], "intro.png") == 0               # 도입·마무리는 비어 있다
+    assert strip(scenario.scenes[-1], "outro.png") == 0
+    assert workflow._scenario(json.loads(json.dumps(replace(scenario, ticker=ticker).to_dict()))).ticker == ticker

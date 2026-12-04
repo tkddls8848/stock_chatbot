@@ -13,7 +13,7 @@ from time import sleep
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .analysis import build_analysis
+from .analysis import build_analysis, daily_ticker, record_yields
 from .client import GenerationChanged, PolymarketWebClient, PriceHistory, SourceError
 from .config import Settings
 from .core.storage import read_json
@@ -298,6 +298,12 @@ def _prepare_daily(settings: Settings, today: date, day_dir: Path, audit: dict) 
             issues, scripts, audit, settings.max_script_chars,
             lambda kept, written: build_scenario(snapshot, kept, written, production_date=today, teaser=teaser))
         scenario, audit["pictures"] = attach_pictures(scenario, day_dir, settings)
+        scenario = replace(scenario, ticker=daily_ticker(settings, today))
+        try:
+            record_yields(settings)
+        except Exception:
+            logger.warning("국채금리 저장 실패: 다음 제작에서 다시 시도합니다", exc_info=True)
+        audit["ticker"] = [list(row) for row in scenario.ticker]
         audit.update({"status": "script_ready", "scripts": scripts, "produced_issues": len(issues)})
         save()
         write_json(day_dir / "scenario.json", scenario.to_dict())
@@ -502,8 +508,8 @@ def long_metadata_for(scenario: Scenario) -> dict[str, Any]:
     }
 
 
-# 상한을 넘으면 이 순서로 뺀다. 미국·한국 시장과 핵심 흐름의 앞 두 토막(무슨 일·확률 반응)은 남긴다.
-_LONG_DROP_ORDER = ("EU", "JP", "CN", "watch", "scenarios")
+# 상한을 넘으면 이 순서로 뺀다. 미국·한국 시장과 핵심 흐름의 앞 두 토막(무슨 일·확률 변화)은 남긴다.
+_LONG_DROP_ORDER = ("EU", "JP", "CN", "watch")
 
 
 def _fit_long(analysis: dict, limit: int, build) -> tuple[Scenario, list[str]]:

@@ -303,6 +303,28 @@ def _header(draw, font_path: Path, current: int, count: int) -> None:
         x += width + 12
 
 
+# 시세 띠(운영자 결정 2026-12-04): 고지문 아래, 자막 위의 빈 띠에 코스피·코스닥·원/달러를 한 줄로 둔다.
+# 한국 관례대로 오름은 빨강, 내림은 파랑이다. 확률 화면의 색(초록)과 겹치지 않는다.
+TICKER_Y, TICKER_HEIGHT = 1366, 34
+_TICKER_DOWN = "#58A6FF"
+
+
+def _ticker_strip(image: Image.Image, ticker: Sequence[tuple[str, str, str, int]], font_path: Path) -> None:
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((SAFE_LEFT, TICKER_Y, SAFE_RIGHT, TICKER_Y + TICKER_HEIGHT), radius=8,
+                           fill=(*_rgb(_COLORS["panel_alt"]), 235), outline=_COLORS["line"], width=1)
+    font, bold = _font(font_path, 22), _font(_bold(font_path), 22)
+    x = SAFE_LEFT + 16
+    for name, value, change, direction in ticker:
+        color = _COLORS["red"] if direction > 0 else _TICKER_DOWN if direction < 0 else _COLORS["muted"]
+        mark = "▲" if direction > 0 else "▼" if direction < 0 else "–"
+        for text, face, fill in ((name + " ", font, _COLORS["muted"]), (value + " ", bold, _COLORS["ink"]),
+                                 (f"{mark}{change}", bold, color)):
+            draw.text((x, TICKER_Y + 5), text, font=face, fill=fill)
+            x += draw.textlength(text, font=face)
+        x += 22
+
+
 def _glow(image: Image.Image, paint, *, radius: int = 14, strength: float = 1.0) -> None:
     """`paint(draw)`로 그린 것을 빛 번짐과 함께 얹는다. 흐림은 그린 자리 둘레만 한다.
 
@@ -704,6 +726,7 @@ def render_list_frame(
     shown: int | None,
     leading: int = 1,
     trailing: int = 1,
+    ticker: Sequence[tuple[str, str, str, int]] = (),
 ) -> None:
     """본론 목록 한 장. `active` 줄이 `progress`(0~1)만큼 펼쳐지고 `previous` 줄은 그만큼 접힌다.
 
@@ -771,6 +794,8 @@ def render_list_frame(
 
     draw.text((SAFE_LEFT, FOOTER_Y), chrome["footer_options"], font=_font(font_path, 23), fill=_COLORS["muted"])
     draw.text((SAFE_LEFT, FOOTER_Y + 34), scene.source_note, font=_font(font_path, 22), fill=accent)
+    if ticker and scene.kind not in UNCAPTIONED:
+        _ticker_strip(image, ticker, font_path)
     framed = Image.alpha_composite(_plain_backdrop().convert("RGBA"), image).convert("RGB")
     framed.save(path, "PNG", compress_level=1)
 
@@ -784,6 +809,7 @@ def render_frame(
     total: int,
     shown: int | None = None,
     reveal: float = 1.0,
+    ticker: Sequence[tuple[str, str, str, int]] = (),
 ) -> None:
     """`reveal`은 추적 장면의 추이선이 그려진 정도(0~1)다. 그 장면의 `shown`은 오늘 확률을 띄울지(0·1)다."""
     chrome = _CHROME
@@ -833,6 +859,8 @@ def render_frame(
     note = "footer_trend" if scene.kind == "watch" and scene.trend else "footer_options" if scene.options else "footer"
     draw.text((SAFE_LEFT, footer), chrome[note], font=_font(font_path, 23), fill=_COLORS["muted"])
     draw.text((SAFE_LEFT, footer + 34), scene.source_note, font=_font(font_path, 22), fill=accent)
+    if ticker and scene.kind not in UNCAPTIONED:
+        _ticker_strip(image, ticker, font_path)
     framed = Image.alpha_composite(_plain_backdrop().convert("RGBA"), image).convert("RGB")
     framed.save(path, "PNG", compress_level=1)
 
@@ -1224,10 +1252,11 @@ def render_video(
                 rows[active] = display_scene
                 render_list_frame(rows, frame, font_path=font_path, active=active,
                                   previous=active - 1 if active > 0 else None, progress=progress, shown=shown,
-                                  leading=body_start, trailing=len(scenario.scenes) - body_start - len(body))
+                                  leading=body_start, trailing=len(scenario.scenes) - body_start - len(body),
+                                  ticker=scenario.ticker)
             else:
                 render_frame(display_scene, frame, font_path=font_path, index=index, total=len(scenario.scenes),
-                             shown=shown, reveal=progress)
+                             shown=shown, reveal=progress, ticker=scenario.ticker)
             images.append({"path": str(frame.resolve()), "start": cursor, "duration": hold})
             # 카운트업·펼침은 한 프레임씩 기록하지 않는다 — 검수자가 보는 것은 수치가 머무는 구간이다.
             # 앞 장면과 제목이 같을 수 있으므로 장면 번호로 구분한다.
