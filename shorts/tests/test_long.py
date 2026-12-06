@@ -302,10 +302,11 @@ def test_long_video_puts_prices_markets_and_the_theme_before_the_tracked_questio
     assert [scene.kind for scene in scenario.scenes] == [
         "intro", "prices", "market", "theme", "shifts", "theme", "watch", "interest", "schedule", "outro"]
     prices, market, _, shifts = scenario.scenes[1:5]
-    for part in ("미 국채 10년 금리 4.93%, 한 주 사이 8bp 올랐습니다.", "코스피 4,725, 한 주 동안 5.0% 올랐습니다.",
-                 "원/달러 환율 1,333.7원, 한 주 동안 10.2원 내렸습니다.", "달러/엔 환율 159.7엔, 한 주 동안 0.4엔 올랐습니다.",
-                 "닛케이225 61,610, 한 주 동안 7.1% 올랐습니다.", "중국 국채 10년 금리 1.56%입니다."):
-        assert part in prices.narration, part
+    # 숫자판은 줄마다 읽지 않고 큰 흐름만 요약한다(운영자 지시 2026-12-06). 개별 숫자는 화면 표가 보여 준다.
+    assert prices.narration == (
+        "먼저 한 주 시장의 큰 흐름입니다. 증시에서는 닛케이225가 7.1% 올라 가장 크게 움직였고, 코스피도 5.0% 올랐습니다. "
+        "환율은 원/달러가 10.2원 내려 원화가 강세를 보였습니다. 금리는 미 국채 10년물이 올랐습니다. "
+        "나라별 숫자는 화면 표에서 확인하세요.")
     assert prices.options[0] == ("코스피", "4,725.00  +5.0%", 1.0) and prices.options[-1][1] == "1.56%  –"
     assert market.narration.startswith("미국 시장입니다.") and "보고서 2026-11-30" in market.evidence[0]
     assert "한 주 사이 가장 많이 오른 확률은 9월까지 인하입니다." in shifts.narration
@@ -483,3 +484,21 @@ def test_short_frames_carry_the_ticker_except_intro_and_outro(tmp_path, cjk_font
     assert strip(scenario.scenes[0], "intro.png") == 0               # 도입·마무리는 비어 있다
     assert strip(scenario.scenes[-1], "outro.png") == 0
     assert workflow._scenario(json.loads(json.dumps(replace(scenario, ticker=ticker).to_dict()))).ticker == ticker
+
+
+def _row(name, kind, first, last, **extra):
+    return {"name": name, "kind": kind, "first": first, "last": last, **extra}
+
+
+def test_price_summary_groups_calm_moves_and_names_the_opposite_side():
+    rows = [_row("코스피", "index", 100, 106.6), _row("나스닥", "index", 100, 98.0), _row("S&P 500", "index", 100, 100.2),
+            _row("상하이종합", "index", 100, 99.8), _row("달러/위안", "fx", 6.664, 6.669, unit="위안", digits=3),
+            _row("국고채 10년", "rate", 3.83, 3.93), _row("미 국채 10년", "rate", 5.0, 4.9),
+            _row("중국 국채 10년", "rate", None, 1.56)]
+    text = " ".join(scenario_mod._price_summary(rows))
+    assert "코스피가 6.6% 올라 가장 크게 움직였습니다." in text
+    assert "반면 나스닥은 2.0% 내렸습니다." in text
+    assert "S&P 500, 상하이종합은 보합권에 머물렀습니다." in text      # 조사는 끝 이름에만, 받침은 읽는 소리로
+    assert "환율은 큰 움직임이 없었습니다." in text                     # 위안 0.005는 문턱 아래
+    assert "금리는 국고채 10년물이 오르고 미 국채 10년물은 내렸습니다." in text
+    assert "중국" not in text and len(text) < 300                     # 비교 값 없는 줄은 말하지 않는다

@@ -8,6 +8,7 @@ from .client import Snapshot
 from .speech import (
     CLOSING_LINE, CLOSING_SCREEN, end_sentence, long_opening_line, opening_line, plain_number,
     speak_leader_change, speak_markets, spoken_day, to_polite_text, to_spoken_question, transition, week_of_month,
+    with_particle,
 )
 
 _FOLLOWING = ("이번에는", "다음으로", "다음은", "이어서", "마지막으로")
@@ -442,13 +443,91 @@ def _analysis_scene(kind: str, kicker: str, title: str, sentences: Sequence[str]
     )
 
 
+# 숫자판 요약에서 '움직였다'고 말할 문턱. 지수는 등락률(%), 환율은 값 대비 비율(%), 금리는 bp다.
+_INDEX_CALM, _FX_CALM, _RATE_CALM = 0.5, 0.3, 3
+_CURRENCY = {"원/달러": "원화", "달러/엔": "엔화", "달러/위안": "위안화"}
+
+
+def _moved(row: dict) -> float | None:
+    first, last = row.get("first"), row["last"]
+    if first is None:
+        return None
+    if row["kind"] == "index":
+        return round((last / first - 1) * 100, 1)
+    if row["kind"] == "rate":
+        return round((last - first) * 100)
+    return round(last - first, row.get("digits", 1))
+
+
+def _names(names: Sequence[str], after_jong: str, after_vowel: str) -> str:
+    """"코스닥, S&P 500, 나스닥은" — 조사는 마지막 이름에만 붙인다."""
+    return ", ".join([*names[:-1], with_particle(names[-1], after_jong, after_vowel)])
+
+
+def _price_summary(rows: Sequence[dict]) -> list[str]:
+    """숫자판의 대사. 줄마다 읽지 않고 증시·환율·금리의 큰 흐름만 30초 안팎으로 말한다.
+
+    예전에는 열세 줄을 "코스피 5,242, 한 주 동안 6.6% 올랐습니다. 코스닥 …"으로 하나씩 읽어(472자) 같은 틀이 반복되고
+    주목도가 떨어졌다(운영자 지시 2026-12-06: 개별 숫자는 화면이 보여 주니 요약하고, 각자 표를 보게 한다).
+    가장 크게 움직인 것과 방향만 말하고, 문턱(`_INDEX_CALM` 등) 아래는 보합으로 묶는다. 숫자는 전부 화면 표와 같다.
+    """
+    sentences = ["먼저 한 주 시장의 큰 흐름입니다."]
+    indices = [(row, _moved(row)) for row in rows if row["kind"] == "index" and _moved(row) is not None]
+    if indices:
+        movers = [item for item in indices if abs(item[1]) >= _INDEX_CALM]
+        calm = [row["name"] for row, move in indices if abs(move) < _INDEX_CALM]
+        if movers:
+            big, move = max(movers, key=lambda item: abs(item[1]))
+            rising = move > 0
+            same = [item for item in movers if item[0] is not big and (item[1] > 0) == rising][:2]
+            other = [item for item in movers if (item[1] > 0) != rising][:2]
+            text = f"증시에서는 {with_particle(big['name'], '이', '가')} {abs(move)}% {'올라' if rising else '내려'} 가장 크게 움직였"
+            if same:
+                text += "고, " + ", ".join(f"{row['name']}도 {abs(m)}%" for row, m in same) + f" {'올랐' if rising else '내렸'}"
+            sentences.append(text + "습니다.")
+            if other:
+                sentences.append("반면 " + ", ".join(f"{with_particle(row['name'], '은', '는')} {abs(m)}%" for row, m in other)
+                                 + f" {'내렸' if rising else '올랐'}습니다.")
+            if calm:
+                sentences.append(f"{_names(calm, '은', '는') if len(calm) <= 4 else '나머지 지수는'} 보합권에 머물렀습니다.")
+        else:
+            sentences.append("증시는 대체로 보합권에 머물렀습니다.")
+    currencies = [(row, _moved(row)) for row in rows if row["kind"] not in {"index", "rate"} and _moved(row) is not None]
+    notable = [(row, move) for row, move in currencies
+               if row.get("first") and abs(move) / row["first"] * 100 >= _FX_CALM and row["name"] in _CURRENCY]
+    if notable:
+        clauses = [f"{with_particle(row['name'], '이', '가')} {abs(move)}{row.get('unit', '')} {'올라' if move > 0 else '내려'} "
+                   f"{with_particle(_CURRENCY[row['name']], '이', '가')} {'약세' if move > 0 else '강세'}를 보였" for row, move in notable]
+        sentences.append("환율은 " + "고, ".join(clauses) + "습니다.")
+    elif currencies:
+        sentences.append("환율은 큰 움직임이 없었습니다.")
+    rates = [(row, _moved(row)) for row in rows if row["kind"] == "rate" and _moved(row) is not None]
+    if rates:
+        short = {row["name"]: row["name"].removesuffix(" 10년") for row, _ in rates}
+        up = [short[row["name"]] for row, move in rates if move >= _RATE_CALM]
+        down = [short[row["name"]] for row, move in rates if move <= -_RATE_CALM]
+        big, move = max(rates, key=lambda item: abs(item[1]))
+        if (up or down) and not (up and down):
+            names = up or down
+            verb = "올랐" if up else "내렸"
+            text = (f"금리는 {', '.join(names)} 10년물이 {'모두 ' if len(names) > 1 else ''}{verb}"
+                    + (f"고, {with_particle(short[big['name']], '이', '가')} {abs(move)}bp로 가장 많이 {verb}" if len(names) > 1 else "")
+                    + "습니다.")
+        elif up:
+            text = f"금리는 {', '.join(up)} 10년물이 오르고 {', '.join(down)} 10년물은 내렸습니다."
+        else:
+            text = "금리는 큰 움직임이 없었습니다."
+        sentences.append(text)
+    sentences.append("나라별 숫자는 화면 표에서 확인하세요.")
+    return sentences
+
+
 def _price_scene(prices: dict[str, dict], shown_stamp: str) -> Scene:
     """한 주의 시장 숫자판: 한·미·일·중의 대표 지수·환율·10년 국채금리. 전부 코드가 쓴다."""
     rows = [prices[key] for key in PRICE_OVERVIEW if key in prices] or list(prices.values())
     days = [row["last_day"] for row in rows]
     return _analysis_scene(
-        "prices", "시장 숫자", "한 주의 지수·환율·금리",
-        ["먼저 한 주 동안 실제 시장이 어떻게 움직였는지 숫자부터 보겠습니다.", *(_price_words(row)[2] for row in rows)],
+        "prices", "시장 숫자", "한 주의 지수·환율·금리", _price_summary(rows),
         shown_stamp, prices=rows,
         evidence=(f"최신 값 기준일 {min(days)} ~ {max(days)}",
                   "자료: 한국은행 ECOS, 미 재무부, 일본 재무성, 중국 ChinaBond(국채), 야후(지수·달러인덱스)",

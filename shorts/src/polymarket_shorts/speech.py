@@ -104,6 +104,16 @@ _DIGIT_HAS_JONG = {"0": True, "1": True, "2": False, "3": True, "4": False, "5":
                    "6": True, "7": True, "8": True, "9": False, "%": False}
 
 
+def with_particle(word: str, after_jong: str, after_vowel: str) -> str:
+    """받침에 맞는 조사("코스피가"·"나스닥이"·"S&P 500은"). 숫자·%는 읽는 소리로, 영문은 받침 없음으로 본다."""
+    last = word.strip()[-1:]
+    if last in _DIGIT_HAS_JONG:
+        jong = _DIGIT_HAS_JONG[last]
+    else:
+        jong = _is_hangul(last) and bool((ord(last) - _HANGUL_BASE) % _JONGSEONG)
+    return f"{word}{after_jong if jong else after_vowel}"
+
+
 def _with_object(word: str) -> str:
     """목적격 조사 '을/를'. 숫자·% 로 끝나면 읽는 소리로 받침을 정한다("5.4%를", "2027년을")."""
     last = word.strip()[-1:]
