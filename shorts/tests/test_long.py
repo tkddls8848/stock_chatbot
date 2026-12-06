@@ -420,10 +420,9 @@ def test_weekly_prices_reads_every_source_and_hides_the_key(tmp_path):
     assert (later["cn10"]["first"], later["cn10"]["first_day"], later["cn10"]["last"]) == (1.558, "2026-12-04", 1.6)
 
 
-def test_long_review_is_never_published_by_the_timer(tmp_path):
-    settings = _settings(tmp_path)
-    assert approval._manual(settings.output_dir / "long" / "2026-12-06")
-    assert not approval._manual(settings.output_dir / "2026-12-06")
+def test_long_review_is_published_by_the_timer_like_shorts():
+    """롱폼도 자동 게시한다(운영자 지시 2026-12-06). 롱폼만 막던 예외(`_manual`)를 되살리지 않는다."""
+    assert not hasattr(approval, "_manual")
 
 
 def test_long_tts_is_split_at_scene_boundaries():

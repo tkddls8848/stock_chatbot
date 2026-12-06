@@ -131,11 +131,6 @@ def _roots(settings: Settings):
                 yield root.resolve()
 
 
-def _manual(root: Path) -> bool:
-    """롱폼은 시간이 지나도 자동 게시하지 않는다 — 시장 분석이 들어가 운영자가 승인해야 올린다(2026-12-01)."""
-    return root.parent.name == "long"
-
-
 def pending(settings: Settings) -> list[dict]:
     """과거 날짜도 포함하되 등록되지 않은 기존 제작물은 자동 편입하지 않는다."""
     rows = []
@@ -152,7 +147,7 @@ def pending(settings: Settings) -> list[dict]:
                 gate, target = _checked(root, gate.get("token", ""))
                 if gate["state"] != "uploaded":
                     rows.append({**gate, "script": read_script(target),
-                                 "auto_publish": settings.auto_publish and not _manual(root)})
+                                 "auto_publish": settings.auto_publish})
         except ReviewError as exc:
             rows.append({"date": root.name, "state": "error", "error": str(exc)})
     return rows
@@ -232,7 +227,8 @@ def tick(settings: Settings) -> list[dict]:
                 gate = _read(root / GATE_FILE)
                 gate, target = _checked(root, gate.get("token", ""))
                 due = False
-                if (settings.auto_publish and not _manual(root) and gate["state"] == "pending"
+                # 롱폼도 숏폼처럼 검토 시간이 지나면 게시한다(운영자 지시 2026-12-06 — 그 전에는 직접 승인만 받았다).
+                if (settings.auto_publish and gate["state"] == "pending"
                         and gate.get("delivered_at") and gate.get("deadline")):
                     deadline = datetime.fromisoformat(gate["deadline"])
                     if deadline.tzinfo is None:

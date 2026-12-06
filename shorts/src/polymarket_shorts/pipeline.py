@@ -422,7 +422,7 @@ def produce_revision(
 
 
 def _write_preview(video: Path, preview: Path, settings: Settings) -> None:
-    """텔레그램에서 볼 저화질 사본. 롱폼 원본은 텔레그램 상한(50MB)을 넘고, 직접 승인하려면 볼 수 있어야 한다.
+    """텔레그램에서 볼 저화질 사본. 롱폼 원본은 텔레그램 상한(50MB)을 넘고, 게시 전에 볼 수 있어야 한다.
 
     실패해도 제작을 멈추지 않는다 — 미리보기가 없으면 봇이 서버 경로를 알린다.
     """
