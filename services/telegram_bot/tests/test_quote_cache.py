@@ -29,3 +29,16 @@ def test_cache_skips_new_network_request_after_failure_without_stale_value():
         cache.get_or_fetch("endpoint", unavailable)
     with pytest.raises(ProviderCooldownError):
         cache.get_or_fetch("endpoint", unavailable)
+
+
+def test_old_entries_are_dropped_so_daily_keys_do_not_pile_up(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("services.telegram_bot.stocks.quotes.time.monotonic", lambda: clock[0])
+    cache = _TTLCache(ttl_seconds=60, failure_cooldown_seconds=60, stale_keep_seconds=3600)
+    cache.get_or_fetch("zt_pool:2026-12-08", lambda: "old")
+    clock[0] = 1800.0
+    cache.get_or_fetch("zt_pool:2026-12-09", lambda: "mid")
+    assert set(cache._store) == {"zt_pool:2026-12-08", "zt_pool:2026-12-09"}   # 장애 대비로 한동안 남긴다
+    clock[0] = 3700.0
+    cache.get_or_fetch("zt_pool:2026-12-10", lambda: "new")
+    assert set(cache._store) == {"zt_pool:2026-12-09", "zt_pool:2026-12-10"}

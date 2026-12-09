@@ -215,8 +215,15 @@ def parse_sina_moneyflow(payload: dict[str, Any]) -> dict[str, Any] | None:
 
 
 class _TTLCache:
-    def __init__(self, ttl_seconds: float, failure_cooldown_seconds: float):
+    """시세 캐시. 만료 뒤에도 공급자 장애 때 되돌려 줄 값으로 `stale_keep_seconds`까지만 들고 있는다.
+
+    예전에는 지우는 곳이 없어 날짜가 든 키(`zt_pool:{date}`)와 업종별 표(DataFrame)가 날마다 쌓였다
+    (2026-12-09 측정: 봇 상주 메모리 462MB 중 약 300MB가 시작 뒤 늘어난 몫).
+    """
+
+    def __init__(self, ttl_seconds: float, failure_cooldown_seconds: float, stale_keep_seconds: float = 6 * 3600):
         self._ttl = ttl_seconds
+        self._stale_keep = max(stale_keep_seconds, ttl_seconds)
         self._store: dict[str, tuple[float, Any]] = {}
         self._failure_cooldown = failure_cooldown_seconds
         self._failures: dict[str, tuple[float, Exception]] = {}
@@ -240,7 +247,14 @@ class _TTLCache:
             raise
         self._store[key] = (now, value)
         self._failures.pop(key, None)
+        self._evict(now)
         return value
+
+    def _evict(self, now: float) -> None:
+        for key in [k for k, (at, _) in self._store.items() if now - at >= self._stale_keep]:
+            del self._store[key]
+        for key in [k for k, (at, _) in self._failures.items() if now - at >= self._failure_cooldown]:
+            del self._failures[key]
 
 
 class QuoteService:

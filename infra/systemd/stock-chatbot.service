@@ -12,6 +12,8 @@ Group=ubuntu
 WorkingDirectory=/srv/stock-chatbot
 Environment=PYTHONUNBUFFERED=1
 Environment=MPLBACKEND=Agg
+# 스레드마다 생기는 glibc 메모리 구역(arena)을 둘로 묶어 조각난 채 반납되지 않는 메모리를 줄인다(2026-12-09).
+Environment=MALLOC_ARENA_MAX=2
 ExecStart=/srv/stock-chatbot/venv/bin/python -m services.telegram_bot.main
 Restart=on-failure
 RestartSec=10
