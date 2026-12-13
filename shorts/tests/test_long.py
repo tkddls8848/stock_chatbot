@@ -502,3 +502,26 @@ def test_price_summary_groups_calm_moves_and_names_the_opposite_side():
     assert "환율은 큰 움직임이 없었습니다." in text                     # 위안 0.005는 문턱 아래
     assert "금리는 국고채 10년물이 오르고 미 국채 10년물은 내렸습니다." in text
     assert "중국" not in text and len(text) < 300                     # 비교 값 없는 줄은 말하지 않는다
+
+
+def test_long_video_opens_with_the_weekly_fixed_question_and_its_number():
+    """고정 질문 "이번 주 확률이 가장 크게 움직인 질문은?"으로 열고 제목도 같은 틀이다(운영자 승인 2026-12-13)."""
+    from polymarket_shorts.pipeline import long_metadata_for, long_video_title
+    scenario = build_long_scenario(SUMMARY, tracked=[_view()], interest=INTEREST, schedule=SCHEDULE,
+                                   production_date=SUNDAY, analysis=ANALYSIS)
+    intro = scenario.scenes[0]
+    assert intro.narration.startswith("이번 주 확률이 가장 크게 움직인 질문은 무엇이었을까요?")
+    assert "답은 연준 금리 9월까지 인하입니다. 일주일 사이 60%에서 66%로 6%포인트 올랐습니다." in intro.narration
+    assert (intro.metric_label, intro.metric) == ("연준 금리 9월까지 인하", "60%→66%")
+    assert long_video_title(scenario) == "이번 주 가장 크게 움직인 확률: 연준 금리 9월까지 인하 60%→66% | 11월 5주 흐름"
+    assert "이번 주 가장 크게 움직인 확률: 연준 금리 9월까지 인하 60%→66%" in long_metadata_for(scenario)["description"]
+
+
+def test_weekly_mover_falls_back_when_nothing_moved():
+    theme = {"theme": "연준 금리", "shifts": {"groups": [{"rows": [
+        {"label": "12월 인상", "before": .5, "now": .505, "delta": .5}]}]}}
+    assert scenario_mod.weekly_mover(theme, []) is None
+    assert scenario_mod.weekly_mover(None, []) is None
+    theme["shifts"]["groups"][0]["rows"].append({"label": "1월 인하", "before": .4, "now": .3, "delta": -10.0})
+    mover = scenario_mod.weekly_mover(theme, [])
+    assert (mover["name"], mover["delta"], mover["where"]) == ("연준 금리 1월 인하", -10.0, "심층")

@@ -250,7 +250,8 @@ def test_the_long_video_sums_up_a_tracked_topic_over_the_week():
     assert "30일 전" not in scene.narration and "어제" not in scene.narration
     assert scene.bullets == ("일주일 전 · 70%", "한 주 범위 · 70~77.5%", "종료 예정 · 2027-01-28 세계 표준시")
     metadata = long_metadata_for(scenario)
-    assert metadata["title"] == "11월 2주 흐름: 연준 1월 금리 결정"
+    # 추적 질문이 한 주에 1%p 넘게 움직이면 고정 질문의 답이 된다(2026-12-13).
+    assert metadata["title"] == "이번 주 가장 크게 움직인 확률: 연준 1월 금리 결정 동결 70%→71.5% | 11월 2주 흐름"
     assert "#Shorts" not in metadata["description"] and "Shorts" not in metadata["tags"]
 
 

@@ -595,6 +595,48 @@ def _theme_scenes(theme: dict, shown_stamp: str) -> list[Scene]:
     return scenes
 
 
+# 롱폼의 고정 질문(운영자 승인 2026-12-13): "이번 주 확률이 가장 크게 움직인 질문은?" 매주 같은 질문으로 열어
+# 첫 몇 초에 핵심 숫자를 보이고, 제목도 같은 틀로 단다 — 시청자가 다음 주 답도 궁금해하게 하는 연재 코너다.
+# 이보다 작게 움직였으면 고정 질문을 세우지 않고 예전 도입으로 연다.
+MOVER_MIN_POINTS = 1.0
+_YES = {"", "예", "Yes", "yes"}
+
+
+def weekly_mover(theme: dict | None, tracked: Sequence[dict]) -> dict | None:
+    """한 주 사이 확률이 가장 크게 움직인 답. 심층 흐름의 확률 변화 표와 추적 질문의 일주일 추이에서 고른다.
+
+    숫자는 화면(확률 변화 표·추적 카드)이 보이는 값과 같다. {"name", "before", "now", "delta"(%p), "where"}.
+    """
+    candidates = []
+    for group in ((theme or {}).get("shifts") or {}).get("groups") or ():
+        for row in group["rows"]:
+            candidates.append({"name": f"{theme['theme']} {row['label']}", "before": row["before"],
+                               "now": row["now"], "delta": row["delta"], "where": "심층"})
+    for view in tracked:
+        last = date.fromisoformat(view["points"][-1][0])
+        week = [value for day, value in view["points"] if (last - date.fromisoformat(day)).days <= 7]
+        if len(week) < 2:
+            continue
+        label = str(view.get("label") or "")
+        name = view["headline"] if label in _YES else f"{view['headline']} {label}"
+        candidates.append({"name": name, "before": week[0], "now": view["now"],
+                           "delta": round(_points(view["now"]) - _points(week[0]), 1), "where": "추적"})
+    if not candidates:
+        return None
+    best = max(candidates, key=lambda item: abs(item["delta"]))
+    return best if abs(best["delta"]) >= MOVER_MIN_POINTS else None
+
+
+def _long_opening(mover: dict | None, tracked: int, as_of: date) -> str:
+    if not mover:
+        return long_opening_line(tracked, as_of)
+    where = "심층 분석에서" if mover["where"] == "심층" else "계속 지켜보는 질문에서"
+    return (f"이번 주 확률이 가장 크게 움직인 질문은 무엇이었을까요? {week_of_month(as_of)} 집단 예측 컨센서스, "
+            f"한 주 흐름입니다. 답은 {mover['name']}입니다. 일주일 사이 {_pct(mover['before'])}에서 "
+            f"{_pct(mover['now'])}로 {abs(mover['delta']):g}%포인트 {'올랐' if mover['delta'] > 0 else '내렸'}습니다. "
+            f"왜 움직였는지는 {where} 짚고, 시장 분석부터 차례로 보겠습니다.")
+
+
 def build_long_scenario(
     summary: dict, *, tracked: Sequence[dict], interest: Sequence[dict], schedule: Sequence[dict],
     production_date: date, analysis: dict | None = None,
@@ -612,10 +654,15 @@ def build_long_scenario(
         raise ValueError("롱폼에 담을 내용이 없습니다")
     source_stamp = summary["generated_at"]
     shown_stamp = datetime.fromisoformat(source_stamp).strftime("%m/%d %H:%M %z")
+    mover = weekly_mover(theme, tracked)
     scenes = [Scene(
         kind="intro", title="한 주 흐름", kicker=week_of_month(production_date),
         body=", ".join(view["headline"] for view in tracked) or "한 주 흐름",
-        narration=long_opening_line(len(tracked), production_date),
+        narration=_long_opening(mover, len(tracked), production_date),
+        # 고정 질문의 답. 도입 화면·제목·설명이 이 값을 쓴다(`render_long`, `pipeline.long_video_title`).
+        metric=f"{_pct(mover['before'])}→{_pct(mover['now'])}" if mover else "",
+        metric_label=mover["name"] if mover else "",
+        probability=mover["delta"] if mover else None,
         source_note=f"자료 기준 {shown_stamp}",
         evidence=(f"추적 {len(tracked)} · 관심 주제 {len(interest)} · 일정 {len(schedule)}",),
     )]

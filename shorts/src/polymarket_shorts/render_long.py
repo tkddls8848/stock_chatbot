@@ -333,8 +333,11 @@ def render_long_frame(
     note = _CHROME["footer"]
     if scene.kind == "intro":
         note_y = HEIGHT - 120
-        _headline(image, (("집단 예측 컨센서스", "ink"), (f"{scene.kicker} 흐름", "accent"),
-                          ("지금 시작합니다", "plain")), font_path)
+        # 고정 질문이 있는 주는 첫 화면에 답과 숫자를 세운다(운영자 승인 2026-12-13: 첫 몇 초에 핵심 숫자).
+        _headline(image, ((("이번 주 가장 크게 움직인 확률", "plain"), (scene.metric_label, "ink"), (scene.metric, "accent"))
+                          if scene.metric else
+                          (("집단 예측 컨센서스", "ink"), (f"{scene.kicker} 흐름", "accent"), ("지금 시작합니다", "plain"))),
+                  font_path)
     elif scene.kind == "outro":
         note_y = HEIGHT - 120
         _headline(image, ((_CHROME["close_top"], "ink"), (_CHROME["site"], "accent"),

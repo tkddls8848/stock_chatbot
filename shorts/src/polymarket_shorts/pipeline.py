@@ -477,9 +477,18 @@ CONTACT_LINE = "Business inquiries: tkddls8848@gmail.com"
 
 
 def long_video_title(scenario: Scenario) -> str:
-    """"11월 5주 흐름: 연준 1월 금리 결정 · …". 숏폼 제목 형식과 달라 쇼츠 보존 정리에 걸리지 않는다."""
+    """"이번 주 가장 크게 움직인 확률: 연준 금리 2027년 7월까지 인하 53.5%→46% | 12월 1주 흐름".
+
+    매주 같은 고정 질문으로 단다(운영자 승인 2026-12-13). 고정 질문이 없는 주는 예전 "11월 5주 흐름: 추적 주제 · …"다.
+    숏폼 제목 형식과 달라 쇼츠 보존 정리에 걸리지 않는다.
+    """
     topics = [scene.title for scene in scenario.scenes if scene.kind == "watch"]
     head = f"{week_of_month(date.fromisoformat(scenario.date))} 흐름"
+    intro = scenario.scenes[0] if scenario.scenes and scenario.scenes[0].kind == "intro" else None
+    if intro and intro.metric:
+        tail = f" {intro.metric} | {head}"
+        lead = "이번 주 가장 크게 움직인 확률: "
+        return lead + intro.metric_label[:100 - len(lead) - len(tail)].rstrip() + tail
     return (f"{head}: {' · '.join(topics)}" if topics else head)[:100]
 
 
@@ -494,7 +503,9 @@ def long_metadata_for(scenario: Scenario) -> dict[str, Any]:
         "title": long_video_title(scenario),
         "description": (
             f"질문별 조건과 전체 컨센서스는 여기서 확인하세요 👉 {SITE_URL}\n{CONTACT_LINE}\n\n"
-            "한 주의 시장 분석, 계속 지켜보는 질문의 일주일, 사람들의 관심 추이, 다음 주 주요 일정을 정리합니다.\n"
+            + (f"이번 주 가장 크게 움직인 확률: {scenario.scenes[0].metric_label} {scenario.scenes[0].metric}"
+               "(일주일 전→지금)\n" if scenario.scenes and scenario.scenes[0].metric else "")
+            + "한 주의 시장 분석, 계속 지켜보는 질문의 일주일, 사람들의 관심 추이, 다음 주 주요 일정을 정리합니다.\n"
             "시장 해설은 뉴스 제목을 바탕으로 한 정리이며 특정 자산의 매매를 권하지 않습니다.\n\n"
             + (f"계속 지켜보는 질문: {', '.join(watched)}\n" if watched else "")
             + (f"관심이 모인 주제: {', '.join(themes)}\n" if themes else "")
