@@ -142,3 +142,11 @@ def test_several_true_choices_that_are_not_a_ladder_fall_back_to_the_top_three()
     from polymarket_shorts.markets import shown_markets
     rows = _rows((.2, 1), (.6, 1), (.4, 1), (.3, 1), labels=["Apple", "NVIDIA", "Microsoft", "Alphabet"])
     assert [r["outcome_label"] for r in shown_markets("independent_multi", rows)] == ["NVIDIA", "Microsoft", "Alphabet"]
+
+
+def test_events_under_ten_thousand_dollars_a_day_are_not_candidates(issue_source, event_factory):
+    """2,000달러 하한에서 6~7천 달러짜리 질문이 영상에 섰다(운영자 지시 2026-12-13)."""
+    events = (event_factory("small", title="Company A IPO?", tags=["stocks"], volume24hr=9_999),
+              event_factory("big", title="Company B IPO?", tags=["stocks"], volume24hr=10_000))
+    candidates, audit = shortlist(replace(issue_source[0], events=events))
+    assert [c["id"] for c in candidates] == ["big"] and audit["excluded"]["quality"] == 1

@@ -61,6 +61,11 @@ def _topic(title: str) -> str:
     return " ".join(word for word in words if word not in stop)
 
 
+# 숏폼 후보의 24시간 참여 규모 하한(달러). 2,000달러였을 때 6~7천 달러짜리 질문이 영상에 섰다(운영자 지시
+# 2026-12-13: 너무 작다). 1만 달러면 지난 닷새 기준 하루 18~22개 후보가 4~5개 분야에 남는다.
+MIN_VOLUME_24H = 10_000
+
+
 def shortlist(snapshot: Snapshot) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     reference = datetime.fromisoformat(snapshot.summary["generated_at"])
     changed_leaders = {
@@ -75,7 +80,7 @@ def shortlist(snapshot: Snapshot) -> tuple[list[dict[str, Any]], dict[str, Any]]
             excluded["outside_sectors"] += 1
             continue
         volume, liquidity = number(event.get("volume24hr")), number(event.get("liquidity"))
-        if (event.get("data_status") != "ok" or volume is None or volume < 2000
+        if (event.get("data_status") != "ok" or volume is None or volume < MIN_VOLUME_24H
                 or liquidity is None or liquidity < 1000
                 or event.get("event_type") not in {"binary", "exclusive_multi", "independent_multi"}):
             excluded["quality"] += 1
@@ -117,9 +122,10 @@ def shortlist(snapshot: Snapshot) -> tuple[list[dict[str, Any]], dict[str, Any]]
         max_liquidity = max(math.log1p(row["liquidity"]) for row in rows)
         for row in rows:
             row["score"] = round(
-                .5 * math.log1p(row["volume24hr"]) / max_volume
-                + .2 * math.log1p(row["liquidity"]) / max_liquidity
-                + .2 * min(1, abs(row["change"] or 0) / .1)
+                # 참여 규모 비중을 키웠다(운영자 지시 2026-12-13, 전에는 0.5·0.2·0.2·0.1).
+                .65 * math.log1p(row["volume24hr"]) / max_volume
+                + .1 * math.log1p(row["liquidity"]) / max_liquidity
+                + .15 * min(1, abs(row["change"] or 0) / .1)
                 + .1 / (1 + row["days_to_end"] / 7), 6,
             )
         counts: Counter[str] = Counter()
