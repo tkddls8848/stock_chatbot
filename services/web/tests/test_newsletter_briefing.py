@@ -187,3 +187,38 @@ def test_deepseek_backend_turns_thinking_off_and_qwen_does_not():
             pass
         body = session.post.call_args.kwargs["json"]
         assert ("chat_template_kwargs" in body) is expected
+
+
+def test_generation_forces_the_schema(data):
+    backend = Mock(last_usage=None, generate=Mock(return_value=json.dumps(valid())))
+    assert b.generate(data, backend, {})
+    assert backend.generate.call_args.kwargs["response_format"] == b.RESPONSE_FORMAT
+
+
+def test_rejection_names_the_field_and_its_length(data):
+    """사유가 막연하면 모델이 같은 글을 다시 냈다(2026-12-16 실측)."""
+    long = valid()
+    long["watch"][0]["text"] = "가" * 125
+    assert b.validate(json.dumps(long), data)          # 지시문 상한(120)을 조금 넘은 것은 받는다
+    long["watch"][0]["text"] = "가" * 161
+    with pytest.raises(b.BriefingError, match="watch text.*161자"):
+        b.validate(json.dumps(long), data)
+
+
+@pytest.mark.parametrize(("phrase", "blocked"), [
+    ("모건스탠리는 저가 매수를 권하는 반면 다른 곳은 관망을 말했다", False),
+    ("한 증권사는 반도체주 매수를 추천했다", False),
+    ("지금 매수를 권합니다", True), ("반도체 매수를 추천합니다", True), ("저가 매수를 추천", True),
+    ("지금 매수하세요", True), ("투자를 권유드립니다", True),
+])
+def test_reported_opinions_are_not_advice(phrase, blocked):
+    assert bool(b.FORBIDDEN.search(phrase)) is blocked
+
+
+@pytest.mark.parametrize(("text", "unknown"), [
+    ("추가 인상 시사…1월 확률 80%대", set()),          # "…1"은 0.1이 아니고, 80.4%는 80%대다
+    ("코스피 5,000선 회복, 환율 1,340원대", set()),
+    ("확률 70%대", {70}), ("코스피 6,000선", {6000}), ("확률 80%", {80}),   # 다른 자리·어림 표시 없는 값은 막는다
+])
+def test_rounded_levels_are_grounded_but_other_numbers_are_not(text, unknown):
+    assert b.unsupported_numbers(text, "1월 확률 80.4%, 코스피 5,030.12, 원/달러 1,343.2원") == unknown

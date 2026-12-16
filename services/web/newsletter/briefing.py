@@ -18,11 +18,30 @@ from services.web.search import MARKETS
 
 INPUT_LIMIT = 12_000
 # 막는 것은 독자에게 행동을 시키는 말이다. "외국인 순매수"·"자사주 매입"·"지분 매각"은 사실 서술이라 막지 않는다 —
-# 낱말째 막으면 평범한 시장 기사를 옮긴 브리핑이 매일 반려된다.
+# 낱말째 막으면 평범한 시장 기사를 옮긴 브리핑이 매일 반려된다. 권유·추천도 편지가 직접 하는 말("매수를 권합니다")과
+# 명사로 끝맺은 말("매수를 추천")만 막는다 — "모건스탠리는 저가 매수를 권하는 반면"은 증권사 의견을 옮긴 사실이다(2026-12-16).
 FORBIDDEN = re.compile(
-    r"(?:매수|매도|매입|매각|투자)\s*(?:하세요|하십시오|하라|해야\s*합니다|를\s*권|를\s*추천|을\s*권|을\s*추천)"
+    r"(?:매수|매도|매입|매각|투자)\s*(?:하세요|하십시오|하라|해야\s*합니다"
+    r"|[를을]\s*(?:권|권유|권고|추천)(?:합니다|한다|해요|드립니다|드려요|드린다)|[를을]\s*(?:권유|권고|추천)(?=[\s.!?]*$))"
     r"|추천(?:합니다|한다|드립니다|드려요)|사세요|파세요|손절|익절|비중을?\s*(?:늘리|줄이)(?:세요|십시오|라)"
-    r"|polymarket|폴리마켓", re.I)
+    r"|polymarket|폴리마켓", re.I | re.M)
+
+# 응답 형식을 스키마로 강제한다. 지시문만으로는 모델이 lead 뒤에서 객체를 일찍 닫아(`"lead":"…"},"items":…`) JSON이 깨졌다
+# (2026-12-16 실측: 호출 13번 중 4번). 길이·개수는 `validate`가 본다.
+RESPONSE_FORMAT = {"type": "json_schema", "json_schema": {"name": "newsletter_briefing", "strict": True, "schema": {
+    "type": "object", "additionalProperties": False, "required": ["subject", "lead", "items", "watch"],
+    "properties": {
+        "subject": {"type": "string"},
+        "lead": {"type": "string"},
+        "items": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["title", "body", "markets", "news"],
+            "properties": {"title": {"type": "string"}, "body": {"type": "string"},
+                           "markets": {"type": "array", "items": {"type": "string"}},
+                           "news": {"type": "array", "items": {"type": "string"}}}}},
+        "watch": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["text"],
+            "properties": {"text": {"type": "string"}}}},
+    }}}}
 
 
 # 한국 경제 기사 제목이 쓰는 한 글자 약어. 모델이 교정 지시를 받고도 되풀이해서(2026-11-16: 日株·中·發 두 번 연속)
@@ -98,11 +117,33 @@ def collect_input(public_dir: Path, moment: datetime) -> dict | None:
     return {"payload": payload, "sources": sources}
 
 
-def numbers(text: str) -> set[Decimal]:
-    text = unicodedata.normalize("NFKC", text).replace("−", "-")
+def _plain_numbers(text: str) -> str:
+    # 말줄임표를 먼저 지운다. NFKC가 "…"를 "..."로 풀어 "시사…1월"이 0.1로 읽혔다(2026-12-16 실측).
+    text = unicodedata.normalize("NFKC", text.replace("…", " ")).replace("−", "-")
+    text = re.sub(r"\.{2,}", " ", text)
     # 천 단위 구분자만 제거: 서로 다른 '10 20'을 1020으로 합치지 않는다.
-    text = re.sub(r"(?<=\d)(?:\s*,\s*|\s+)(?=\d{3}(?:\D|$))", "", text)
-    return {Decimal(n) for n in re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", text)}
+    return re.sub(r"(?<=\d)(?:\s*,\s*|\s+)(?=\d{3}(?:\D|$))", "", text)
+
+
+def numbers(text: str) -> set[Decimal]:
+    return {Decimal(n) for n in re.findall(r"[-+]?(?:\d+(?:\.\d+)?|\.\d+)", _plain_numbers(text))}
+
+
+def unsupported_numbers(text: str, evidence: str) -> set[Decimal]:
+    """입력에 없는 숫자. "80%대"·"5,000선"은 입력에 그 자리의 값(80.4%, 5,030)이 있으면 근거가 있는 것으로 본다."""
+    known = numbers(evidence)
+
+    def drop_grounded(match):
+        low = Decimal(match.group(1))
+        digits = match.group(1)
+        # 마지막 유효 자리의 폭: 80 → 10, 5000 → 1000, 1340 → 10, 4.1 → 0.1.
+        zeros = len(digits) - len(digits.rstrip("0")) if "." not in digits else -len(digits.split(".")[1])
+        width = Decimal(10) ** zeros
+        return " " if any(low <= value < low + width for value in known) else match.group()
+
+    text = re.sub(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:%|bp|원|엔|달러|위안|포인트)?\s*(?:대|선)(?![가-힣]*\d)",
+                  drop_grounded, _plain_numbers(text))
+    return numbers(text) - known
 
 
 def validate(raw: str, data: dict) -> dict:
@@ -125,9 +166,14 @@ def validate(raw: str, data: dict) -> dict:
                            for point in result["watch"][:2]]
     prose = []
 
-    def text(value, low, high, sentences=False):
-        if not isinstance(value, str) or not low <= len(value.strip()) <= high:
-            raise BriefingError(f"문자 수는 {low}~{high}자여야 합니다")
+    # 반려 사유에는 어느 칸이 얼마나 어긋났는지 적는다. "문자 수는 20~120자"라고만 하면 모델이 같은 글을 그대로 다시 냈다
+    # (2026-12-16 실측: 125자 관찰점을 두 번). 상한은 지시문(`newsletter_briefing_ko.txt`)이 요구하는 길이보다 조금 넉넉하다 —
+    # 몇 글자 넘친 것으로 편지 전체를 버리지 않는다.
+    def text(name, value, low, high, sentences=False):
+        if not isinstance(value, str):
+            raise BriefingError(f"{name}은(는) 문자열이어야 합니다")
+        if not low <= len(value.strip()) <= high:
+            raise BriefingError(f"{name}이(가) {len(value.strip())}자입니다. {low}~{high}자로 다시 쓰십시오: {value.strip()[:60]}")
         if sentences and not 1 <= len(re.findall(r"[.!?](?:\s|$)", value)) <= 4:
             raise BriefingError("리드와 본문은 한두 문장에서 네 문장 사이여야 합니다")
         if not re.search("[가-힣]", value) or re.search(r"https?://|www\.", value):
@@ -145,18 +191,18 @@ def validate(raw: str, data: dict) -> dict:
                        *[(point, "text") for point in result.get("watch") or [] if isinstance(point, dict)]]:
         if isinstance(owner.get(key), str):
             owner[key] = _HAN_PATTERN.sub(lambda m: _HAN_ABBREVIATIONS[m.group()], owner[key])
-    text(result["subject"], 15, 40)
+    text("subject", result["subject"], 15, 48)
     if "\n" in result["subject"] or "\r" in result["subject"]:
         raise BriefingError("편지 제목은 한 줄이어야 합니다")
-    text(result["lead"], 80, 220, True)
+    text("lead", result["lead"], 80, 260, True)
     items, watch = result["items"], result["watch"]
     if not isinstance(items, list) or not 3 <= len(items) <= 5 or not isinstance(watch, list) or not 1 <= len(watch) <= 2:
         raise BriefingError("항목은 세다섯 개, 관찰점은 한두 개여야 합니다")
     codes = {r["code"] for r in data["payload"]["markets"]}
     ids = {n["id"] for r in data["payload"]["markets"] for n in r["news"]}
     for item in items:
-        text(item["title"], 8, 40)
-        text(item["body"], 80, 260, True)
+        text("항목 title", item["title"], 8, 48)
+        text("항목 body", item["body"], 80, 320, True)
         # 번호·코드는 근거를 가리키는 표시일 뿐 문장이 아니다. 모델이 기사 번호를 넷 이상 달고 교정 지시도 따르지
         # 않아 편지 전체가 대체본으로 떨어졌다(2026-11-16 실측 6회 중 2회). 입력에 있는 것만 남겨 중복을 없애고 기사는
         # 앞의 셋을 쓴다. 남는 것이 없을 때만 반려한다.
@@ -171,16 +217,18 @@ def validate(raw: str, data: dict) -> dict:
     for point in watch:
         if not isinstance(point, dict):
             raise BriefingError("관찰점은 text를 가진 객체여야 합니다")
-        text(point["text"], 20, 120)
+        text("watch text", point["text"], 20, 160)
     joined = "\n".join(prose)
-    if FORBIDDEN.search(unicodedata.normalize("NFKC", joined)):
-        raise BriefingError("행동 지시·출처 서비스 이름을 제거하십시오")
+    forbidden = FORBIDDEN.search(unicodedata.normalize("NFKC", joined))
+    if forbidden:
+        raise BriefingError(f"행동 지시·출처 서비스 이름('{forbidden.group()}')을 제거하십시오")
     # 참조 번호는 사실 수치가 아니다. 원문 내용만 대조해 n3가 3%의 근거가 되지 않게 한다.
     evidence = [{k: v for k, v in r.items() if k != "news"} | {
         "news": [{k: v for k, v in n.items() if k != "id"} for n in r["news"]]
     } for r in data["payload"]["markets"]]
-    if not numbers(joined) <= numbers(encode(evidence)):
-        raise BriefingError("입력에 없는 숫자를 제거하십시오")
+    unknown = unsupported_numbers(joined, encode(evidence))
+    if unknown:
+        raise BriefingError(f"입력에 없는 숫자({', '.join(str(n) for n in sorted(unknown))})를 제거하십시오")
     for item in items:
         item["sources"] = [data["sources"][nid] for nid in item["news"]]
     return result
@@ -192,7 +240,8 @@ def generate(data: dict, backend, usage: dict) -> dict | None:
     for attempt in range(2):
         try:
             raw = backend.generate(system_prompt=prompt + revision, user_prompt=encode(data["payload"]),
-                                   max_tokens=config.NEWSLETTER_MAX_TOKENS, temperature=0.2)
+                                   max_tokens=config.NEWSLETTER_MAX_TOKENS, temperature=0.2,
+                                   response_format=RESPONSE_FORMAT)
         except Exception:
             return None  # 통신·잘림 실패는 교정 대상이 아니다.
         finally:
