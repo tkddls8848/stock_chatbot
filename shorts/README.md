@@ -123,7 +123,7 @@ CLOUDFLARE_WORKER_AI_API_TOKEN=Workers_AI_API_토큰
 
 `.env`에는 비밀값과 `STORAGE_DIR`만 둡니다. 모델·음성·공개 범위·자동 승인 같은 조정값은
 `src/polymarket_shorts/config.py`의 `Settings` 기본값입니다 — 바꾸면 git에 남습니다.
-원고 모델은 `editor_model=@cf/deepseek-ai/deepseek-v4-flash-0731`, 추론 단계는 `editor_reasoning_effort=none`으로
+원고 모델은 `editor_model=@cf/deepseek-ai/deepseek-v4.1-flash-1214`, 추론 단계는 `editor_reasoning_effort=none`으로
 끕니다(채팅 템플릿 인자로 끈다 — reasoning_effort "none"은 무시된다).
 
 이슈 선정·원고·자연어 편집은 이 모델 하나가 맡습니다. 2026-09-28 같은 입력으로 6개 모델

@@ -142,10 +142,11 @@ BILLING_MODEL_DEPRECATION_NOTICE_DAYS = 14
 # 2026-11-20 Cloudflare가 qwen3-30b-a3b-fp8·deepseek-v4-flash-0731을 폐기했다(410). 같은 날 실측으로 deepseek-v4.1-flash를
 # 골랐다 — JSON 스모크 4/4·48초. gpt-oss-20b는 3/4·186초, gemma-4-26b는 구조화 출력이 토큰 상한까지 이어졌고,
 # glm-4.7-flash는 5분 안에 답하지 않았다. 단가는 입력 $0.30/M·출력 $1.20/M로 qwen3보다 비싸다.
+# 2026-12-16: 1017판이 12-28 폐기 예정이라 같은 단가의 1214판으로 바꿨다. 실제 입력 비교에서 보고서 2/2·쇼츠 원고 6/6 통과로 같았다.
 # 값 자체는 env로 남긴다. 임계값과 달리 모델 이름은 Cloudflare가 폐기·개명하면
 # 외부 사정으로 무효가 되므로, 코드 배포 없이 고칠 수 있어야 한다.
 CLOUDFLARE_MODEL = os.environ.get(
-    "CLOUDFLARE_MODEL", "@cf/deepseek-ai/deepseek-v4.1-flash-1017"
+    "CLOUDFLARE_MODEL", "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
 ).strip()
 CLOUDFLARE_MAX_ATTEMPTS = 2
 CLOUDFLARE_FAILURE_THRESHOLD = 3

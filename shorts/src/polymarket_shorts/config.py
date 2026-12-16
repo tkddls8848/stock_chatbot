@@ -101,7 +101,8 @@ class Settings:
     editor_api_token: str = field(default="", repr=False)
     # 이슈 선별·원고·자연어 편집 모델(Cloudflare Workers AI).
     # deepseek-v4-flash-0731은 2026-11-20 폐기됐다(410). 후속 v4.1-flash로 그날 후보로 원고까지 30초·호출 2번에 통과했다.
-    editor_model: str = "@cf/deepseek-ai/deepseek-v4.1-flash-1017"
+    # 2026-12-16: 1017판이 12-28 폐기 예정이라 1214판으로 바꿨다(같은 단가, 12/14·12/15 입력으로 원고 6/6 통과).
+    editor_model: str = "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
     # 추론 모델(deepseek-v4 등)의 reasoning_effort. "none"이면 생각 단계를 끈다 — 켜 두면
     # 생각이 토큰 상한과 시간을 먹어 원고가 잘린다(실측 2026-09-28). 비우면 보내지 않는다.
     editor_reasoning_effort: str = "none"

@@ -150,7 +150,8 @@ def check_models(current):
             notices[name] = (planned.isoformat(), (
                 f"Cloudflare 모델 폐기 예정 — {name} {planned}({remaining}). "
                 "그날부터 그 모델 호출이 410으로 실패한다. "
-                "봇·웹은 .env CLOUDFLARE_MODEL, 쇼츠는 shorts config.py를 바꿔야 한다."
+                "봇·웹은 .env CLOUDFLARE_MODEL, 뉴스레터는 web config.py NEWSLETTER_MODEL, "
+                "쇼츠는 shorts config.py를 바꿔야 한다."
             ))
     return notices
 
