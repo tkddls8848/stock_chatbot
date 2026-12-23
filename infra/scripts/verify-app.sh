@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # stock_chatbot 앱 점검. 공유 호스트에서 우리 몫만 본다.
 #
-# 호스트 자체(Orca, Tailscale, OS 계정, 방화벽)는 이 스크립트가 보지 않는다 —
-# 그쪽은 호스트 저장소 remote_coding 의 scripts/util/verify-host.sh 가 소유한다.
+# 호스트 자체(Paseo, Tailscale, OS 계정, 방화벽)는 이 스크립트가 보지 않는다 —
+# 그쪽은 호스트 저장소 remote_coding 의 scripts/util/verify-stock-host.sh 가 소유한다.
 # 앱 서비스(봇 포함)의 실행 계정·자동 시작은 여기서 본다.
 # 인스턴스를 공유할 뿐 별개 프로젝트이므로 서로의 내부를 검사하지 않는다.
 # 다만 우리가 기대고 있는 계약 값(호스트 타임존)은 여기서 확인한다.

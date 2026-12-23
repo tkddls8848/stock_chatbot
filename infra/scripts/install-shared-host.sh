@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 공유 호스트 orca-host-tokyo-v2 에 stock_chatbot 런타임을 설치한다.
+# 공유 호스트 stock-chatbot-paseo-tokyo 에 stock_chatbot 런타임을 설치한다.
 #
 # 두 저장소의 경계: 호스트 저장소 remote_coding 은 AWS 환경(인스턴스·고정 IP·공인
-# 방화벽·스냅샷·Orca·Tailscale·OS 계정)만 만든다. 그 위에 서비스를 심는 일 —
+# 방화벽·스냅샷·Paseo·Tailscale·OS 계정)만 만든다. 그 위에 서비스를 심는 일 —
 # 체크아웃·venv·유닛·cron·점검 — 은 전부 이 저장소 infra/ 가 한다(infra/host-contract.md).
 #
 # 체크아웃은 먼저 $APP_DIR 에 있어야 한다(최초 clone 은 host-contract.md, 갱신은 deploy.sh).

@@ -1,17 +1,19 @@
 # 공유 호스트 계약 (배포서)
 
-이 앱은 도쿄 공유 Lightsail 인스턴스 `orca-host-tokyo-v2` 안에서 도는 **입주 앱**이다.
+이 앱은 도쿄 공유 Lightsail 인스턴스 `stock-chatbot-paseo-tokyo` 안에서 도는 **입주 앱**이다.
 **두 저장소의 경계는 한 줄이다 — 호스트 저장소 `remote_coding`
-(`C:/Users/PSI/orca/remote_coding`)은 AWS 환경을 만들고, 이 저장소 `infra/`는 그 환경에
-서비스를 심는다.** 인스턴스·고정 IP·키페어·공인 방화벽·자동 스냅샷·Orca·Tailscale·OS
+은 AWS 환경을 만들고, 이 저장소 `infra/`는 그 환경에
+서비스를 심는다.** 인스턴스·고정 IP·키페어·공인 방화벽·자동 스냅샷·Paseo·Tailscale·OS
 계정은 호스트 저장소가 소유하고, **이 저장소는 AWS 자원을 만들지 않는다.** 반대로
-체크아웃·venv·systemd 유닛·cron·Caddy 설정·앱 점검은 전부 이 저장소가 소유하고,
-호스트 저장소는 우리 경로·유닛·포트를 모른다(2026-09-24, 호스트 저장소 `6eb9d37`).
+체크아웃·venv·systemd 유닛·cron·Caddy 설정·앱 점검은 전부 이 저장소가 소유한다.
+호스트 저장소는 이것들을 정의하지 않는다 — 통합 설치(`08-stock-chatbot.sh`)는 우리
+`install-shared-host.sh`를 부르고, 일일 점검은 우리 유닛이 떠 있는지만 본다.
 
-> 2026-09-23 호스트가 `orca-host-tokyo`에서 `orca-host-tokyo-v2`로 이관됐다. 고정 IP
-> `16.76.30.47`은 그대로 새 인스턴스에 붙었고, 옛 인스턴스는 롤백용으로 서비스를 멈춘 채
-> 보존한다. 이관 절차·롤백 기준은 호스트 저장소의 `docs/server-migration.md`가 소유한다 —
-> 여기 옮겨 적지 않는다. 그 전(2026-09-12)의 독립 인스턴스 폐기 기록은 git 이력에 있다
+> 2026-11-27 호스트가 `orca-host-tokyo-v2`에서 `stock-chatbot-paseo-tokyo`로 바뀌고 에이전트
+> 런타임이 Orca에서 **Paseo**로 바뀌었다(그 사이의 herdr 전환은 코드로만 있었고 서버에 적용된 적이
+> 없다). 고정 IP `16.76.30.47`은 그대로 새 인스턴스에 붙었고, `orca-host-tokyo-v2`는 정지한 채
+> 보존한다. 우리 쪽에서 달라진 것은 인스턴스·Tailscale 이름뿐이다 — 실행 계정, 경로, 포트,
+> 스냅샷·백업 시각은 같다. 그 전(2026-09-12)의 독립 인스턴스 폐기 기록은 git 이력에 있다
 > (`git log -- infra/merge-plan.md infra/terraform`).
 
 **같은 자원을 두 저장소에서 선언하지 않는다.** 특히 Lightsail의 공개 포트 API는 규칙
@@ -23,8 +25,9 @@ apply한 쪽이 상대의 규칙을 통째로 지운다.
 | 계약 값 | 현재 | 소유 | 우리 쪽에서 쓰는 곳 |
 |---|---|---|---|
 | 리전 / AZ | `ap-northeast-1` / `ap-northeast-1a` | 호스트 | `server-ops.md` 0절 |
-| 인스턴스 / 요금제 | `orca-host-tokyo-v2` / `medium_3_0` (4GB) | 호스트 | `server-ops.md` 0절 |
-| 고정 IP / Tailscale 이름 | `16.76.30.47` / `orca-host-tokyo-v2.<tailnet>.ts.net` | 호스트 | `server-ops.md` 1절 |
+| 인스턴스 / 요금제 | `stock-chatbot-paseo-tokyo` / `medium_3_0` (4GB) | 호스트 | `server-ops.md` 0절 |
+| 고정 IP / Tailscale 이름 | `16.76.30.47` / `stock-chatbot-paseo-tokyo.<tailnet>.ts.net` | 호스트 | `server-ops.md` 1절 |
+| 에이전트 런타임 | Paseo(`paseo-server.service`, `127.0.0.1:6767`), 메모리 상한 2800M | 호스트 | 우리 유닛과 cgroup이 분리돼 있다. 4GB를 나눠 쓴다 |
 | 호스트 타임존 | `UTC`(`Etc/UTC`로 보고돼도 같다) | 호스트 | 백업 cron 시각, `verify-app.sh` |
 | 자동 스냅샷 | 매일 19:00 UTC | 호스트 | 앱 백업을 그 앞(18:00 UTC)에 끝낸다 |
 | 공개 웹 80/443 | 호스트의 `enable_public_web` | 호스트 | Caddy(`caddy` 계정) → `127.0.0.1:8788` |
@@ -34,22 +37,25 @@ apply한 쪽이 상대의 규칙을 통째로 지운다.
 | 앱 데이터 백업 | 매일 18:00 UTC, 14일 보관 | 우리 | `systemd/stock-chatbot-backup.cron.tmpl` |
 
 **실행 계정은 호스트가 정한다.** 예전에는 앱 전용 `stockbot` 계정을 두었으나, 호스트가
-이관하면서 봇·웹·Orca를 `ubuntu` 하나로 합쳤다. 그래서 우리 유닛도 `User=ubuntu`다 —
-앱 전용 계정으로 되돌리려면 호스트 저장소의 결정부터 바뀌어야 한다. `ubuntu`에 sudo가
-있으므로 앱 프로세스와 호스트 관리 권한이 분리돼 있지 않다는 점을 알고 쓴다.
+2026-09-23 이관하면서 봇·웹·에이전트 런타임을 `ubuntu` 하나로 합쳤다. 그래서 우리 유닛도 `User=ubuntu`다 —
+앱 전용 계정으로 되돌리려면 호스트 저장소의 결정부터 바뀌어야 한다. `ubuntu`는
+비밀번호 없는 sudo를 가지므로 앱 프로세스와 호스트 관리 권한이 분리돼 있지 않다. 같은 계정으로
+도는 코딩 에이전트도 `/srv/stock-chatbot/.env`를 읽을 수 있다는 점을 알고 쓴다.
 
-호스트 쪽 현재 값은 호스트 저장소에서 읽는다. 새 인스턴스의 state는
-`terraform/migration/`이 소유하고, 운영 고정 IP는 기존 `terraform/` state가 계속 소유한다.
+호스트 쪽 현재 값은 호스트 저장소에서 읽는다. 운영 인스턴스는 `terraform/paseo-tokyo/`가
+소유하고, 운영 고정 IP는 `terraform/` state가 계속 소유한다. 선언된 값은
+`terraform/paseo-tokyo/main.tf`에 그대로 적혀 있다. state를 가진 PC라면 output으로도 읽는다.
 
 ```powershell
-terraform -chdir=C:\Users\PSI\orca\remote_coding\terraform output -raw auto_snapshot_time_utc
-terraform -chdir=C:\Users\PSI\orca\remote_coding\terraform output -raw public_web_enabled
+# 호스트 저장소(remote_coding) 루트에서
+terraform -chdir=terraform/paseo-tokyo output -raw auto_snapshot_time_utc
+terraform -chdir=terraform/paseo-tokyo output -raw public_web_enabled
 ```
 
 ### 시각이 UTC인 이유
 
 `cron.d`는 타임존을 선언할 수 없어 호스트 설정을 그대로 따르고, Lightsail 자동 스냅샷
-시각도 UTC 정시다. 그래서 호스트를 UTC로 고정하고(호스트 저장소 `scripts/config.env`의
+시각도 UTC 정시다. 그래서 호스트를 UTC로 고정하고(호스트 저장소 `scripts/util/lib.sh`의
 `HOST_TIMEZONE`), 백업 cron은 18:00 UTC(03:00 KST/JST)로 둔다 — 스냅샷보다 한 시간 앞이다.
 **현지 시각이 중요한 스케줄은 cron이 아니라 systemd timer에 타임존을 직접 적는다**
 (`stock-chatbot-polymarket-refresh.timer`, `polymarket-shorts.timer`는 `Asia/Seoul`).
@@ -68,7 +74,7 @@ terraform -chdir=C:\Users\PSI\orca\remote_coding\terraform output -raw public_we
 - **실행 계정**: 호스트가 만든 `ubuntu`를 쓴다. 계정을 바꾸려면 호스트 쪽 결정이 먼저다.
 
 AWS 자격증명과 Lightsail IAM 정책도 호스트 저장소가 소유한다
-(`remote_coding/terraform/iam-policy.json`). 앱 배포에는 SSH만 있으면 된다.
+(`remote_coding/terraform/README.md`). 앱 배포에는 SSH만 있으면 된다.
 
 ## 앱 설치와 점검
 
@@ -97,8 +103,8 @@ sudo /srv/stock-chatbot/infra/scripts/verify-app.sh            # 앱 점검
 번갈아 죽는다. 기동은 "다른 곳의 봇 정지 → 여기서 `systemctl enable --now`" 순서로 사람이
 한다. 재설치는 켜 둔 서비스를 끄지 않는다.
 
-호스트 자체(Orca·Tailscale·OS·방화벽) 점검은 호스트 저장소의 `scripts/util/verify-host.sh`가
-맡는다. 서로의 내부는 검사하지 않는다.
+호스트 자체(Paseo·Tailscale·OS·방화벽) 점검은 호스트 저장소의 `scripts/util/verify-stock-host.sh`와
+`verify-security.sh`가 맡고, 서버에서 하루 한 번 돈다.
 
 일상 운영(접속·배포 갱신·설정 변경·실측·백업 복구·장애 대응)은
 [`server-ops.md`](server-ops.md)다.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 앱 설치·점검 스크립트가 공통으로 쓰는 설정과 출력 헬퍼. 직접 실행하지 않고 source 한다.
 #
-# 이 앱은 공유 호스트 orca-host-tokyo-v2 의 입주 앱이다. AWS 자원(인스턴스·고정 IP·공인
+# 이 앱은 공유 호스트 stock-chatbot-paseo-tokyo 의 입주 앱이다. AWS 자원(인스턴스·고정 IP·공인
 # 방화벽·스냅샷)과 OS 기본 설정은 여기서 다루지 않는다 — 호스트 저장소 remote_coding 이
 # 소유한다. 계약 값과 경계는 infra/host-contract.md 에 있다.
 
@@ -16,7 +16,7 @@ INFRA_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # --- 앱 배치 ----------------------------------------------------------------
 # 호스트가 서버를 ubuntu 단일 계정으로 통합했다(2026-09-23, remote_coding
-# docs/server-migration.md). 봇·웹·Orca 가 모두 ubuntu 로 돌고, 앱 전용 계정은
+# docs/server-migration.md). 봇·웹·에이전트 런타임(Paseo)이 모두 ubuntu 로 돌고, 앱 전용 계정은
 # 두지 않는다. systemd 유닛의 User/Group 도 같은 값이다.
 APP_USER="${APP_USER:-ubuntu}"
 APP_GROUP="${APP_GROUP:-ubuntu}"

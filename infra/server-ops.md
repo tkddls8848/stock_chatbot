@@ -17,48 +17,50 @@
 
 ## 0. 운영 리전
 
-운영 서버는 도쿄의 공유 `medium_3_0`(4GB) 인스턴스 `orca-host-tokyo-v2`
+운영 서버는 도쿄의 공유 `medium_3_0`(4GB) 인스턴스 `stock-chatbot-paseo-tokyo`
 (`ap-northeast-1a`, 고정 IP `16.76.30.47`)다. 앱은 `/srv/stock-chatbot`에서
-**`ubuntu` 계정으로** 실행한다 — 호스트가 2026-09-23 이관하면서 봇·웹·Orca를
+**`ubuntu` 계정으로** 실행한다 — 호스트가 2026-09-23 이관하면서 봇·웹·에이전트 런타임을
 `ubuntu` 단일 계정으로 합쳤다(앱 전용 `stockbot` 계정은 없다).
 
 **인프라 비용 때문에 인스턴스를 공유할 뿐 별개 프로젝트다.** 호스트 자체
-(인스턴스·고정 IP·공인 방화벽·스냅샷·Orca·Tailscale·OS 계정)는 별개 저장소
-`C:/Users/PSI/orca/remote_coding`이 소유한다 — 그 저장소는 AWS 환경만 만든다. 그 위에
+(인스턴스·고정 IP·공인 방화벽·스냅샷·Paseo·Tailscale·OS 계정)는 별개 저장소
+`remote_coding`이 소유한다 — 그 저장소는 AWS 환경만 만든다. 그 위에
 서비스를 심는 일(체크아웃·venv·유닛·cron·점검)은 전부 이 저장소 `infra/`가 한다
 (`infra/host-contract.md`).
 
 **이 저장소는 AWS 자원을 만들지 않는다.** 호스트 값이 필요하면 호스트 저장소에서
-바꾼다 — 계약 값은 `infra/host-contract.md`에 있다. 옛 인스턴스 `orca-host-tokyo`는
-롤백용으로 서비스를 멈춘 채 보존 중이며, 이관·롤백 절차는 호스트 저장소의
-`docs/server-migration.md`가 소유한다.
+바꾼다 — 계약 값은 `infra/host-contract.md`에 있다. 2026-11-27까지 쓰던
+`orca-host-tokyo-v2`는 정지한 채 보존 중이다(되돌리는 조건은 아래 "서버를 세운다").
 
 ## 1. 접속
 
 개발 작업은 Tailscale, 설치·복구 작업은 공인 IP의 관리자 키를 쓴다. 둘 다 `ubuntu`다.
 
 ```powershell
-ssh orca                                                    # ~/.ssh/config 의 Host orca (아래)
-ssh -i $env:USERPROFILE\.ssh\orca-lightsail-tokyo ubuntu@16.76.30.47
+ssh stock-chatbot-paseo                                     # ~/.ssh/config 의 Host (아래)
+ssh -i <새 호스트 개인키> ubuntu@16.76.30.47
 ```
 
 ```sshconfig
-Host orca
-    HostName orca-host-tokyo-v2.<tailnet>.ts.net
+Host stock-chatbot-paseo
+    HostName stock-chatbot-paseo-tokyo.<tailnet>.ts.net
     User ubuntu
-    IdentityFile ~/.ssh/orca-lightsail-tokyo
+    IdentityFile <새 호스트 개인키>
+    IdentitiesOnly yes
 ```
 
-`ssh orca`가 `Could not resolve hostname orca-host-tokyo...`로 실패하면 로컬
-`~/.ssh/config`가 옛 인스턴스 이름을 가리키는 것이다 — 위처럼 `-v2`로 고친다.
+새 호스트는 키를 새로 만들었다 — 옛 `orca-lightsail-tokyo` 키로는 붙지 않는다. 예전 `Host orca`
+항목은 정지한 `orca-host-tokyo-v2`를 가리키므로 지운다. 같은 고정 IP로 붙을 때 호스트 키가
+바뀌었다는 경고가 나오면 2026-11-27 전환 때문인지 확인한 뒤 `ssh-keygen -R 16.76.30.47`로 옛 키만 지운다.
 
-기본 공인 방화벽은 관리자 IP `/32`의 22만 허용한다. 6768(Orca)과 8788(읽기 웹)은
-공개하지 않는다. IP가 바뀌어 잠기면 호스트 저장소의 `scripts/util/update-admin-ip.sh`를
+공인 방화벽은 관리자 IP `/32`의 22와 공개 웹 80/443만 허용한다. 6767(Paseo)과 8788(읽기 웹)은
+루프백에만 묶여 있고 공개하지 않는다. Paseo 웹은 같은 tailnet 기기에서만
+`https://stock-chatbot-paseo-tokyo.<tailnet>.ts.net/`로 연다. IP가 바뀌어 잠기면 호스트 저장소의 `scripts/util/update-admin-ip.sh`를
 돌리거나 Tailscale 경로로 붙는다.
 
 ```powershell
-terraform -chdir=C:\Users\PSI\orca\remote_coding\terraform plan
-aws lightsail get-instance-port-states --region ap-northeast-1 --instance-name orca-host-tokyo-v2
+terraform -chdir=terraform/paseo-tokyo plan      # 호스트 저장소 루트, state 를 가진 PC 에서
+aws lightsail get-instance-port-states --region ap-northeast-1 --instance-name stock-chatbot-paseo-tokyo
 ```
 
 ## 2. 상태 확인
@@ -530,8 +532,10 @@ detached HEAD가 되므로 다음 배포 전에 `git checkout main`으로 돌려
 
 **서버를 세운다.** `sudo systemctl stop stock-chatbot stock-chatbot-web
 stock-chatbot-polymarket-refresh.timer`. 로컬 봇을 다시 켤 때는 서버가 확실히 멈춘 뒤에
-켠다. 호스트 자체를 옛 인스턴스로 되돌리는 롤백은 호스트 저장소의
-`docs/server-migration.md`를 따른다.
+켠다. 호스트 자체를 옛 인스턴스(`orca-host-tokyo-v2`)로 되돌리는 것은 마지막 수단이다. 그쪽
+`storage/`는 2026-11-27 시점에 멈춰 있어 그 뒤의 데이터를 먼저 옮겨야 하고, 외부에 열기 전에 커널
+보안 업데이트와 재부팅이 필요하며, 두 서버의 봇을 동시에 켜면 안 된다. 고정 IP 이동은 호스트
+저장소가 맡는다.
 
 **메모리·CPU를 본다.** 공유 호스트는 4GB RAM과 4GB swap이다.
 

@@ -36,7 +36,7 @@ CLOUDFLARE_WORKER_AI_API_TOKEN=<Workers AI 실행 권한 토큰>
 
 ## 배포
 
-도쿄의 공유 AWS Lightsail 인스턴스 `orca-host-tokyo-v2`에 **입주 앱**으로 배포합니다. 인스턴스·고정 IP·공인 방화벽·스냅샷·OS 계정은 호스트 저장소(`remote_coding`)가 소유하고, 모든 앱 서비스는 호스트가 정한 `ubuntu` 계정으로 돕니다. 호스트 저장소는 AWS 환경만 만들고, 그 위에 서비스를 심는 일은 이 저장소 `infra/`가 전부 합니다.
+도쿄의 공유 AWS Lightsail 인스턴스 `stock-chatbot-paseo-tokyo`에 **입주 앱**으로 배포합니다. 인스턴스·고정 IP·공인 방화벽·스냅샷·OS 계정은 호스트 저장소(`remote_coding`)가 소유하고, 모든 앱 서비스는 호스트가 정한 `ubuntu` 계정으로 돕니다. 호스트 저장소는 AWS 환경만 만들고, 그 위에 서비스를 심는 일은 이 저장소 `infra/`가 전부 합니다.
 
 ```bash
 sudo /srv/stock-chatbot/infra/scripts/install-shared-host.sh   # 최초 설치: venv·유닛 전부·백업 cron

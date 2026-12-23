@@ -1159,7 +1159,7 @@ Cloudflare 자격증명을 강제해, 줄글 브리프를 쓰지도 않는 순�
 ## 배포
 
 `infra/host-contract.md`가 유일한 배포 문서다. 이 앱은 공유 호스트
-`orca-host-tokyo-v2`의 입주 앱이고 AWS 자원을 만들지 않는다 — 인스턴스·고정 IP·공인
+`stock-chatbot-paseo-tokyo`의 입주 앱이고 AWS 자원을 만들지 않는다 — 인스턴스·고정 IP·공인
 방화벽·스냅샷·OS 계정은 호스트 저장소 `remote_coding`이 소유한다. **실행 계정은 호스트가
 정한 `ubuntu`다**(2026-09-23 이관 때 앱 전용 `stockbot`을 없앴다). **경계는 한 줄이다 —
 호스트 저장소는 AWS 환경을 만들고, 이 저장소 `infra/`는 그 위에 서비스를 심는다.**
