@@ -53,6 +53,8 @@
   돌려야 한다. 쇼츠를 고쳤으면 이 줄을 함께 실행한다 — 빼먹으면 조용히 썩는다
   (실제로 `scenario.py`가 제목에 `SIGNAL n · `를 붙인 변경이 테스트를 두 개
   깨뜨린 채 방치돼 있었다).
+- **CI(`.github/workflows/ci.yml`)가 main 푸시와 PR마다 루트 pytest·ruff와 쇼츠 pytest를 따로 돌린다.** 자격증명은 쓰지
+  않는다. `deploy.sh`는 CI 결과를 보지 않으므로 배포 전에 초록인지 확인한다(`gh run list --branch main --limit 1`).
 - 테스트는 외부 API를 mock하며 Cloudflare smoke test는 기본 제외다.
 - 파일 수정 뒤 관련 테스트와 전체 pytest를 실행한다.
 

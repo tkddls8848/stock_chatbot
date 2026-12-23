@@ -8,6 +8,7 @@ __pycache__/
 
 .pytest_cache/
 .test-tmp/
+.test-tmp-shorts/
 .mypy_cache/
 .ruff_cache/
 

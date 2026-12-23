@@ -31,4 +31,5 @@ polymarket_shorts = ["blender/*.py"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-addopts = ["--basetemp=.test-tmp"]
+# 시작할 때 이 폴더를 통째로 지운다. 루트 pytest의 .test-tmp와 같으면 동시에 돌릴 때 그쪽이 무너진다.
+addopts = ["--basetemp=.test-tmp-shorts"]

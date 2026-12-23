@@ -59,7 +59,7 @@ python -m pytest -q shorts/tests   # 루트 pytest에 안 잡힙니다
 `shorts/`는 자기 `pyproject.toml`과 venv를 쓰는 별개 패키지라 루트 `pytest`가
 수집하지 않습니다. 쇼츠를 고쳤으면 위 줄을 함께 돌립니다 — 빼먹으면 조용히
 썩습니다. 한글 폰트가 없는 기기에서는 렌더 테스트가 건너뛰어집니다
-(`apt-get install fonts-noto-cjk`).
+(`apt-get install fonts-noto-cjk`). GitHub Actions(`.github/workflows/ci.yml`)가 main 푸시와 PR마다 둘 다 돌립니다.
 
 실제 Cloudflare 계정을 호출하는 스모크 테스트는 기본 실행에서 제외되며, 자격증명과 무료 할당량을 소비합니다.
 
