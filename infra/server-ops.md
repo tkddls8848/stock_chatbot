@@ -116,11 +116,14 @@ journalctl -u stock-chatbot -f                            # 실시간
 sudo /srv/stock-chatbot/infra/scripts/deploy.sh
 ```
 
-`deploy.sh`는 pull → `install-shared-host.sh`(의존성·유닛·cron) → 켜져 있던 봇·웹
+`deploy.sh`는 CI 확인 → pull → `install-shared-host.sh`(의존성·유닛·cron) → 켜져 있던 봇·웹
 재시작 → `verify-app.sh` 순서로 돈다. 설치를 매번 다시 하므로 **디렉터리 구조나 실행
 모듈이 바뀐 커밋도 이것 하나로 된다**(2026-09-24 `services/` 이동이 그런 커밋이었다 —
 유닛이 옛 경로를 가리킨 채 남으면 재기동이 실패한다). 폴리마켓 one-shot은 timer가
 다음 주기에 새 코드로 부른다.
+
+**받을 커밋의 CI가 통과하지 않았으면 서버를 바꾸지 않고 멈춘다.** 도는 중이면 10분까지 기다린다.
+CI나 GitHub 장애로 급하면 `--skip-ci`를 붙인다.
 
 **서버에서 추적 파일을 고쳐 두었으면 `deploy.sh`가 멈춘다.** 서버 핫픽스를 조용히 덮으면
 무엇을 잃었는지 모른다 — `git -C /srv/stock-chatbot diff`로 확인하고 저장소로 옮기거나

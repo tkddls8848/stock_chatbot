@@ -54,3 +54,42 @@ assert_backup_before_snapshot() {
   호스트 저장소에서 스냅샷 시각을 옮겼다면 lib.sh 의 BACKUP_HOUR_UTC 도 함께 옮긴다
   (infra/host-contract.md 참고)."
 }
+
+# GitHub Actions 의 CI 결과를 읽는다. 저장소가 공개라 토큰이 필요 없다.
+CI_REPO="${CI_REPO:-tkddls8848/stock_chatbot}"
+CI_WAIT_TRIES="${CI_WAIT_TRIES:-20}"
+CI_WAIT_SECONDS="${CI_WAIT_SECONDS:-30}"
+
+# 그 커밋의 가장 최근 CI 실행을 success·pending·missing·unreachable 또는 실패 결론(failure 등)으로 낸다.
+ci_state() {
+    local body
+    body="$(curl -fsS --max-time 20 \
+        "https://api.github.com/repos/$CI_REPO/actions/workflows/ci.yml/runs?head_sha=$1&per_page=1" 2>/dev/null)" \
+        || { echo unreachable; return; }
+    printf '%s' "$body" | python3 -I -c '
+import json, sys
+try:
+    runs = json.load(sys.stdin)["workflow_runs"]
+    print("missing" if not runs else runs[0]["conclusion"] if runs[0]["status"] == "completed" else "pending")
+except Exception:
+    print("unreachable")'
+}
+
+require_ci_success() {
+    local sha="$1" state try
+    for ((try = 1; ; try++)); do
+        state="$(ci_state "$sha")"
+        case "$state" in
+            success) ok "CI 통과: ${sha:0:7}"; return ;;
+            pending|missing|unreachable)
+                [ "$try" -lt "$CI_WAIT_TRIES" ] || die \
+"CI 결과를 확인하지 못했다(${sha:0:7}: $state). 서버는 바꾸지 않았다.
+  https://github.com/$CI_REPO/actions 를 확인한다. 급하면 --skip-ci 를 붙인다."
+                [ "$try" -gt 1 ] || say "CI 결과를 기다린다(${sha:0:7}: $state)"
+                sleep "$CI_WAIT_SECONDS" ;;
+            *) die \
+"CI 가 통과하지 못했다(${sha:0:7}: $state). 서버는 바꾸지 않았다.
+  https://github.com/$CI_REPO/actions 를 확인한다. 급하면 --skip-ci 를 붙인다." ;;
+        esac
+    done
+}
