@@ -454,7 +454,7 @@ def test_a_spoken_phrase_fits_two_caption_lines():
 def test_a_caption_does_not_split_a_word_from_the_particle_that_binds_it():
     """"…숫자와" / "함께 짚어"처럼 끊으면 한 덩어리가 갈라진다."""
     narration = "오늘은 이런 질문 2개를 숫자와 함께 짚어 보겠습니다."
-    pieces = ("오늘은", "이런", "질문", "2개를", "숫자와", "함께", "짚어", "보겠습니다")
+    pieces = ("오늘은", "이런", "질문", "두개를", "숫자와", "함께", "짚어", "보겠습니다")
     words = tuple(Word(n * .5, n * .5 + .4, text) for n, text in enumerate(pieces))
 
     (phrases,) = render._phrases([narration], (words,), 6.0)

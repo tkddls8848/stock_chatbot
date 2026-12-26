@@ -230,8 +230,24 @@ SPOKEN_FORMS = {
     "WTI": "더블유티아이", "FOMC": "에프오엠씨", "CPI": "씨피아이", "PCE": "피씨이", "PPI": "피피아이",
     "GDP": "지디피", "IMF": "아이엠에프", "ECB": "이씨비", "GPU": "지피유",
 }
+# 숫자 뒤의 단위가 읽는 법을 정한다. "질문 3개"를 "삼 개"로 읽으면 사람 말이 아니다(운영자 지적 2026-12-26) — 순우리말
+# 숫자와 쓰는 단위만 한글로 풀어 보낸다. 나머지(년·월·일·회·퍼센트·3개월·3개국)는 한자음이 맞으므로 숫자를 그대로 둔다.
+# "3번"은 횟수와 번호를 가릴 수 없어 두고, 시간·배는 관용(24시간, 주가수익비율 25배)이 한자음이라 작은 수만 바꾼다.
+_ONES = ("", "한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉")
+_TENS = ("", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔")
+_COUNTED = (r"(?<![\d.,A-Za-z])(?:[1-9]\d?(?= ?(?:개(?![월국년소사])|명|곳|가지|건(?!강|설)|차례|살|마리))"
+            r"|(?:1[0-2]|[1-9])(?= ?(?:시간|달(?!러)|시(?=[\s,.]|에|까지|부터|쯤|$)))|(?:10|[1-9])(?= ?배))")
+
+
+def native_number(value: int) -> str:
+    """단위 앞에 놓는 순우리말 숫자(1~99): 3 → 세, 20 → 스무, 21 → 스물한."""
+    if not 1 <= value <= 99:
+        raise ValueError(f"순우리말로 읽지 않는 수입니다: {value}")
+    return "스무" if value == 20 else _TENS[value // 10] + _ONES[value % 10]
+
+
 # 영문 낱말 중간("DAXX", "Nasdaqs")에서는 바꾸지 않는다.
-_SPOKEN = re.compile(_UNSPOKEN.pattern + "|" + "|".join(
+_SPOKEN = re.compile(_UNSPOKEN.pattern + "|" + _COUNTED + "|" + "|".join(
     rf"(?<![A-Za-z]){re.escape(form)}(?![A-Za-z])" for form in sorted(SPOKEN_FORMS, key=len, reverse=True)))
 
 
@@ -248,7 +264,9 @@ def _spoken_map(text: str) -> tuple[str, list[int]]:
     for match in _SPOKEN.finditer(text):
         out.extend(text[last:match.start()])
         keep.extend(range(last, match.start()))
-        replacement = SPOKEN_FORMS.get(match.group(), "")
+        # 띄어쓰기는 원고대로 둔다("2개를" → "두개를"). 두 단어로 갈라지면 자막이 "2"와 "개를" 사이에서 끊길 수 있다.
+        form = match.group()
+        replacement = native_number(int(form)) if form.isdigit() else SPOKEN_FORMS.get(form, "")
         out.extend(replacement)
         keep.extend([match.start()] * len(replacement))
         last = match.end()

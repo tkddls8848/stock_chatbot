@@ -119,3 +119,12 @@ def test_every_narration_prompt_lists_the_same_cliches():
              # 추적 코너의 문장들. "일주일 전과 견주면"이 매일 나갔다(운영자 지적 2026-11-11).
              speech.long_opening_line(2, date(2026, 11, 29)), scenario.TEASER_END, speech.speak_leader_change("동결", "25bp 인상")]
     assert not [line for line in fixed if highlights._CLICHE.search(line)]
+
+
+@pytest.mark.parametrize("line", ["인하 전망이 앞섭니다.", "앞서 본 질문입니다.", "가능성은 높은 편입니다.", "지켜보는 편이 낫습니다."])
+def test_written_korean_verbs_are_cliches(line):
+    """말로는 고르지 않는 표현(운영자 지적 2026-12-26). "영상 한 편이"처럼 세는 말은 막지 않는다."""
+    from polymarket_shorts import highlights
+
+    assert highlights._CLICHE.search(line)
+    assert not highlights._CLICHE.search("오늘 영상 한 편이 올라왔습니다.")

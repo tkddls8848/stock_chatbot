@@ -245,3 +245,23 @@ def test_market_terms_are_spoken_the_way_korean_finance_media_say_them():
 ])
 def test_index_names_left_in_english_are_spoken_in_korean(written, spoken):
     assert tts.spoken_text(written) == spoken
+
+
+@pytest.mark.parametrize(("written", "spoken"), [
+    ("관련된 질문 3개를 차례로", "관련된 질문 세개를 차례로"),
+    ("20개 가운데 21곳, 99명", "스무개 가운데 스물한곳, 아흔아홉명"),
+    ("2 차례 인하", "두 차례 인하"),
+    ("오후 3시에 2시간 동안 2배", "오후 세시에 두시간 동안 두배"),
+    # 한자음이 맞거나 뜻을 가릴 수 없는 자리는 숫자를 그대로 둔다.
+    ("3개월, 3개국, 24시간, 25배, 2.5배, 1,025개, 128개", "3개월, 3개국, 24시간, 25배, 2.5배, 1,025개, 128개"),
+    ("12월 25일 1회 3번 80달러 5%", "12월 25일 1회 3번 80달러 5%"),
+])
+def test_counters_take_native_korean_numbers(written, spoken):
+    """단위가 숫자 읽는 법을 정한다(운영자 지적 2026-12-26)."""
+    assert tts.spoken_text(written) == spoken
+
+
+def test_native_numbers_keep_caption_positions():
+    """자막은 "3개를"을 그대로 쓰므로, 읽은 "세개를"의 위치가 원고의 숫자 자리로 돌아와야 한다."""
+    words = (tts.Word(0, 1, "질문"), tts.Word(1, 2, "세개를"), tts.Word(2, 3, "봅니다"))
+    assert tts.locate("질문 3개를 봅니다", words) == [0, 3, 7]
