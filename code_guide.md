@@ -667,7 +667,8 @@ callback, persistent label을 한 곳에서 등록하고 `FEATURES_ENABLED` 기�
   빠지거나 목록이 위아래로 흔들리지 않는다. 어느 경우에도 제작은 멈추지 않는다. 결과는 `selection.json`의
   `pictures`에 남고, 검수에서는 그림을 뺄 수만 있다(`workflow.apply_edit`의 `picture`).
   **서버의 제작일 폴더는 2주만 보관한다**(`pipeline.RETENTION_DAYS=14`, 운영자 결정
-  2026-09-29). 일일 제작이 렌더 전에 오늘 포함 14일보다 오래된 `storage/shorts/<날짜>/`를
+  2026-09-29). **YouTube 게시가 끝난 영상·음성은 보관하지 않는다**(`youtube.discard_media`, 운영자 지시 2026-12-29) —
+  게시 기록을 저장한 직후 그 제작일의 mp4·mp3·wav를 지우고 원고·검수·게시 기록은 남긴다. 일일 제작이 렌더 전에 오늘 포함 14일보다 오래된 `storage/shorts/<날짜>/`를
   통째로 지운다 — 영상은 YouTube에 있고, 클립·수정본이
   매일 쌓여 로컬 디스크를 채운다. 반복 회피(`Settings.repeat_days`)가 읽는 기간보다는
   짧게 지우지 않는다. `state/`는 건드리지 않는다.

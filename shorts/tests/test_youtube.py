@@ -77,6 +77,7 @@ def test_upload_resumes_and_deduplicates(prepared, monkeypatch):
                                     "categoryId": "25", "defaultLanguage": "ko"}
     assert metadata["status"] == {"privacyStatus": "private", "selfDeclaredMadeForKids": False,
                                   "containsSyntheticMedia": True}
+    assert not (root / "clip.mp4").exists()
     assert youtube.upload(root, settings)["status"] == "already_uploaded"
     assert mock.call_count == 4
     youtube.prune.assert_called_once_with(settings, keep_id="video_1")
@@ -98,11 +99,28 @@ def test_lost_completion_is_probed_without_reposting(prepared, monkeypatch, fail
     assert mock.call_args_list[-1].kwargs["data"] == b""
 
 
+def test_published_media_is_discarded_but_records_stay(prepared, monkeypatch):
+    root, settings = prepared
+    old = root / "revisions" / "old" / "media"
+    old.mkdir(parents=True)
+    for path in (root / "preview.mp4", old / "narration.mp3", old / "caption.png", root / "scenario.json"):
+        path.write_text("{}", encoding="utf-8")
+    other = root.parent / "2026-09-26"
+    other.mkdir()
+    (other / "clip.mp4").write_bytes(b"not uploaded")
+    http(monkeypatch, response(payload={"access_token": "access"}), start(), response(201, {"id": "done"}))
+    assert youtube.upload(root, settings)["status"] == "uploaded"
+    left = {path.name for path in root.rglob("*") if path.is_file() and not path.name.startswith(".")}
+    assert left == {"review.json", "upload.json", "scenario.json", "caption.png"}
+    assert (other / "clip.mp4").exists()
+
+
 def test_retry_uses_durable_session(prepared, monkeypatch):
     root, settings = prepared
     mock = http(monkeypatch, response(payload={"access_token": "access"}), start(), *[response(503)] * 4)
     with pytest.raises(ReviewError, match="중단"):
         youtube.upload(root, settings)
+    assert (root / "clip.mp4").exists()  # 게시가 끝나지 않았으면 지우지 않는다
     mock = http(monkeypatch, response(payload={"access_token": "access"}), response(308),
                 response(201, {"id": "retried"}))
     assert youtube.upload(root, settings)["status"] == "uploaded"

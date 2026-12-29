@@ -181,7 +181,9 @@ def shorts_keyboard() -> InlineKeyboardMarkup:
 async def _send_preview(message, status: dict[str, Any]) -> None:
     video = status.get("video_path")
     if not video:
-        await message.reply_text("보낼 영상이 없습니다.")
+        await message.reply_text(
+            f"게시한 영상은 서버에 보관하지 않습니다. {status.get('url') or ''}" if status.get("uploaded")
+            else "보낼 영상이 없습니다.")
         return
     metadata = status.get("metadata") or {}
     caption = html.escape(str(metadata.get("title") or "쇼츠"))[:900]

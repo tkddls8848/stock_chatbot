@@ -456,7 +456,7 @@ sudo rm -rf /srv/stock-chatbot/storage/public/polymarket
 
 | 장치 | 주기 | 자리 |
 |---|---|---|
-| tar 백업 cron | 매일 03:00 JST, 14일 보관 | `/var/backups/stock-chatbot/backup-YYYY-MM-DD.tgz` |
+| tar 백업 cron | 매일 03:00 JST, 5일 보관 | `/var/backups/stock-chatbot/backup-YYYY-MM-DD.tgz` |
 | Lightsail 자동 스냅샷 | 매일 04:00 JST (19:00 UTC) | 콘솔 |
 | 원자적 쓰기 | 매 저장 | 각 모듈 `core/storage.py` (임시파일 → fsync → `os.replace`) |
 
@@ -685,7 +685,7 @@ Caddy에 별도 access log를 추가할 때도 인증 경로·쿼리·쿠키는 
 국토교통부 아파트 매매 실거래가 자료 API를 활용신청한다.
 기존 운영 설정의 `MOLIT_API_KEY`는 `DATA_GO_KR_SERVICE_KEY`로 이름을 바꾼 뒤 봇과 웹을 재시작한다.
 
-`DELETE /api/account`는 활성 계정 폴더와 세션을 지운다. tar 백업은 14일 보관하며
+`DELETE /api/account`는 활성 계정 폴더와 세션을 지운다. tar 백업은 5일 보관하며
 AWS 스냅샷은 호스트 저장소 소유다. 탈퇴 요청을 처리할 때 복사본의 잔존·만료를 확인하고,
 백업을 복원할 때는 탈퇴·삭제 요청을 다시 적용한 뒤 서비스를 연다. 이 절차와 일본 저장,
 처리 위탁·국외 이전에 관한 실제 운영 고지는 공개 전 운영자가 확인해야 한다.

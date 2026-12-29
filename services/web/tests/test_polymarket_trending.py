@@ -43,7 +43,7 @@ def _event(index, *, volume=100_000.0, probability=0.5, leader="Yes",
         "leader_probability": probability,
         "volume24hr": volume,
         "liquidity": 50_000.0,
-        "end_date": "2027-01-01T00:00:00Z",
+        "end_date": "2099-01-01T00:00:00Z",
     }
 
 

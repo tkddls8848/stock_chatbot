@@ -34,7 +34,7 @@ apply한 쪽이 상대의 규칙을 통째로 지운다.
 | 실행 계정 | `ubuntu` 단일 계정(sudo 있음) | 호스트 | `scripts/lib.sh`, `systemd/`의 `User=`/`Group=` |
 | 앱 경로 | `/srv/stock-chatbot` | 우리 | `scripts/lib.sh`, `systemd/` |
 | 앱 내부 포트 | `127.0.0.1:8788`(읽기 웹) | 우리 | 공인 방화벽에 열지 않는다 |
-| 앱 데이터 백업 | 매일 18:00 UTC, 14일 보관 | 우리 | `systemd/stock-chatbot-backup.cron.tmpl` |
+| 앱 데이터 백업 | 매일 18:00 UTC, 5일 보관 | 우리 | `systemd/stock-chatbot-backup.cron.tmpl` |
 
 **실행 계정은 호스트가 정한다.** 예전에는 앱 전용 `stockbot` 계정을 두었으나, 호스트가
 2026-09-23 이관하면서 봇·웹·에이전트 런타임을 `ubuntu` 하나로 합쳤다. 그래서 우리 유닛도 `User=ubuntu`다 —

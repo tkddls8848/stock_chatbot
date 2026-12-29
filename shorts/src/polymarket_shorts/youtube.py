@@ -213,6 +213,28 @@ def _shorts_problem(video: Path, settings: Settings) -> str | None:
     return None
 
 
+MEDIA_SUFFIXES = {".mp4", ".mp3", ".wav"}
+
+
+def discard_media(root: Path) -> list[Path]:
+    """게시가 끝난 제작일 폴더의 영상·음성을 지운다(운영자 지시 2026-12-29). 원고·검수·게시 기록은 남긴다.
+
+    게시 뒤에는 이전 수정본도 올릴 수 없으므로 폴더 안 전부가 대상이다. 지우지 못해도 이미 끝난 게시를
+    실패로 바꾸지 않는다 — 남은 파일은 `pipeline.prune_old_days`가 폴더째 지운다.
+    """
+    removed = []
+    for path in sorted(root.rglob("*")):
+        if path.suffix.lower() not in MEDIA_SUFFIXES or not path.is_file():
+            continue
+        try:
+            path.unlink()
+        except OSError as exc:
+            logger.warning("게시한 영상·음성을 지우지 못했습니다: %s (%s)", path, exc)
+            continue
+        removed.append(path)
+    return removed
+
+
 def upload(root: Path, settings: Settings, *, workflow_locked: bool = False) -> dict:
     from contextlib import nullcontext
 
@@ -241,18 +263,20 @@ def upload(root: Path, settings: Settings, *, workflow_locked: bool = False) -> 
                 return {**empty, "status": "not_reviewed"}
             metadata = _metadata(record, settings)
             long = _read(target / "scenario.json").get("layout") == "long"
+            identifier = revision_id(target, record)
+            history = _read(target / "upload.json")
+            entry = history.get("revisions", {}).get(identifier, {})
+            # 게시한 영상은 서버에 없다(`discard_media`). 파일 검사보다 먼저 기록을 본다.
+            if entry.get("video_id"):
+                comment = _comment(target / "upload.json", history, identifier, metadata, settings)
+                discard_media(root)
+                return {"status": "already_uploaded", "video_id": entry["video_id"],
+                        "url": _video_url(entry["video_id"], long), "comment": comment}
             video = (target / str(record.get("video", ""))).resolve()
             if not video.is_relative_to(target.resolve()) or not video.is_file() or not video.stat().st_size:
                 raise ReviewError("검수한 영상 파일이 없습니다")
             if _digest(video) != record.get("video_sha256"):
                 raise ReviewError("검수 후 영상이 변경됐습니다. 다시 제작·검수하세요")
-            identifier = revision_id(target, record)
-            history = _read(target / "upload.json")
-            entry = history.get("revisions", {}).get(identifier, {})
-            if entry.get("video_id"):
-                return {"status": "already_uploaded", "video_id": entry["video_id"],
-                        "url": _video_url(entry["video_id"], long),
-                        "comment": _comment(target / "upload.json", history, identifier, metadata, settings)}
             problem = None if long else _shorts_problem(video, settings)
             if problem:
                 return {**empty, "status": "not_shorts", "reason": problem}
@@ -260,6 +284,7 @@ def upload(root: Path, settings: Settings, *, workflow_locked: bool = False) -> 
                 return {**empty, "status": "no_credentials"}
             video_id = _send(target / "upload.json", history, identifier, metadata, video, settings)
             comment = _comment(target / "upload.json", history, identifier, metadata, settings)
+            discard_media(root)
             # 보존 개수 정리와 웹 "오늘의 영상"은 숏폼 몫이다.
             pruned = None if long else prune(settings, keep_id=video_id)
         if not long:
